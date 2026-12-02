@@ -14,32 +14,80 @@ const select=(name,label,opts,value)=>`<label>${esc(label)}<select name="${name}
 let s=F.empty(), tab='home', search='', filter='all', month=today().slice(0,7), selected=today(), db=null, storage='';
 // Keep the original database and key so existing installations retain their history.
 const STORAGE_KEY='balans-phone-v2';
-let queue=Promise.resolve(), revision=0, latest=null, persistAsked=false, durable=false;
+let queue=Promise.resolve(), revision=0, latest=null, storageConflict=false, persistAsked=false, durable=false;
 const safeValid=x=>{try{return validBackup(x)}catch{return false}};
 const rev=x=>Number.isSafeInteger(x?._savedRevision)&&x._savedRevision>=0?x._savedRevision:0;
 function status(text){storage=text;let el=$('#status');if(el)el.textContent=text;}
 function openDB(){return new Promise((ok,fail)=>{let q,finished=false;const timer=setTimeout(()=>{finished=true;fail(Error('База не ответила'))},4000);try{q=indexedDB.open(STORAGE_KEY,1);q.onupgradeneeded=()=>{if(!q.result.objectStoreNames.contains('state'))q.result.createObjectStore('state')};q.onsuccess=()=>{clearTimeout(timer);if(finished){q.result.close();return}let d=q.result;d.onversionchange=()=>{d.close();if(db===d)db=null};ok(d)};q.onerror=()=>{clearTimeout(timer);fail(q.error)};q.onblocked=()=>{clearTimeout(timer);finished=true;fail(Error('База заблокирована'))}}catch(e){clearTimeout(timer);fail(e)}})}
 function dbRead(){return new Promise((ok,fail)=>{let timer=setTimeout(()=>fail(Error('Не удалось прочитать базу')),4000);try{let q=db.transaction('state').objectStore('state').get('main');q.onsuccess=()=>{clearTimeout(timer);ok(q.result)};q.onerror=()=>{clearTimeout(timer);fail(q.error)}}catch(e){clearTimeout(timer);fail(e)}})}
-function dbSave(data){return new Promise((ok,fail)=>{let tx=db.transaction('state','readwrite');tx.objectStore('state').put(data,'main');tx.oncomplete=()=>ok();tx.onerror=()=>fail(tx.error);tx.onabort=()=>fail(tx.error)})}
+function dbSave(data, baseRevision){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('state','readwrite');
+  const store=tx.objectStore('state');
+  let newer=null;
+  tx.oncomplete=()=>resolve(newer);
+  tx.onerror=tx.onabort=()=>reject(tx.error);
+  const read=store.get('main');
+  read.onsuccess=()=>{
+   const current=read.result;
+   if(safeValid(current)){
+    const currentRevision=rev(current);
+    if(currentRevision===rev(data)&&JSON.stringify(current)===JSON.stringify(data))return;
+    if(currentRevision>baseRevision||currentRevision===rev(data)){
+     newer=current;
+     return;
+    }
+   }
+   store.put(data,'main');
+  };
+ });
+}
 function localRead(){try{const raw=localStorage.getItem(STORAGE_KEY);if(raw===null)return {ok:true,data:null};return {ok:true,data:JSON.parse(raw)}}catch{return {ok:false,data:null}}}
 function localWrite(data){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(data));return true}catch{return false}}
 function persistLabel(){let el=$('#persist-state');if(el)el.textContent=durable?'Защита от автоматической очистки предоставлена системой.':'Система пока не подтвердила защиту от автоматической очистки.';}
 async function requestPersistence(){persistAsked=true;try{durable=!!(await navigator.storage?.persisted?.());if(!durable)durable=!!(await navigator.storage?.persist?.())}catch{}persistLabel()}
-function persistCopy(copy){
- // The synchronous copy is committed before the UI acknowledges the operation.
+function markStorageConflict(){
+ storageConflict=true;
+ status('Данные изменились в другом окне. Изменения в этом окне не записаны. При необходимости выгрузите их в настройках и откройте «Баланс» заново.');
+}
+function persistCopy(copy, baseRevision=rev(copy)){
+ const current=localRead().data;
+ if(storageConflict||(safeValid(current)&&rev(current)>baseRevision)){
+  markStorageConflict();
+  return;
+ }
  const localOK=localWrite(copy);latest=copy;
- status(localOK?'Сохранено на телефоне · '+new Date(copy._savedRevision).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'Сохраняем в локальную базу…');
- queue=queue.catch(()=>{}).then(async()=>{let databaseOK=false;try{if(!db)db=await openDB();await dbSave(copy);databaseOK=true}catch{if(db){try{db.close()}catch{}db=null}}
- if(latest!==copy)return; // Older asynchronous completions must not overwrite newer status.
- if(databaseOK&&localOK)status('Сохранено в двух хранилищах · '+new Date(copy._savedRevision).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}));
- else if(databaseOK||localOK)status('Сохранено на телефоне (одно хранилище доступно)');
- else{status('ВНИМАНИЕ: данные не сохранены. Не закрывайте приложение! Выгрузите копию в настройках.');alert('Не удалось сохранить данные на телефоне. Не закрывайте приложение, пока не сохраните резервную копию.');}
+ status(localOK?'Сохранена локальная копия · проверяем базу…':'Сохраняем в локальную базу…');
+ queue=queue.catch(()=>{}).then(async()=>{
+  if(storageConflict)return;
+  let databaseOK=false;
+  try{
+   if(!db)db=await openDB();
+   if(storageConflict)return;
+   const newer=await dbSave(copy,baseRevision);
+   if(newer){
+    // Replace only our tentative copy. Another window may already have saved here.
+    if(JSON.stringify(localRead().data)===JSON.stringify(latest))localWrite(newer);
+    markStorageConflict();
+    return;
+   }
+   databaseOK=true;
+  }catch{
+   if(db){try{db.close()}catch{}db=null}
+  }
+  if(storageConflict||latest!==copy)return;
+  if(databaseOK&&localOK)status('Сохранено в двух хранилищах · '+new Date(copy._savedRevision).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}));
+  else if(databaseOK||localOK)status('Сохранено на телефоне (одно хранилище доступно)');
+  else{status('ВНИМАНИЕ: данные не сохранены. Не закрывайте приложение! Выгрузите копию в настройках.');alert('Не удалось сохранить данные на телефоне. Не закрывайте приложение, пока не сохраните резервную копию.');}
  });
 }
-function save(){revision=Math.max(Date.now(),revision+1);let copy=JSON.parse(JSON.stringify(s));copy._savedRevision=revision;s._savedRevision=revision;persistCopy(copy);if(!persistAsked)requestPersistence();}
-// Flush the latest committed edit again when iOS sends the app to the background.
-function flushLocal(){if(latest)localWrite(latest);}
-window.addEventListener('pagehide',flushLocal);document.addEventListener('visibilitychange',()=>{if(document.hidden)flushLocal()});
+function save(){
+ const baseRevision=revision;
+ revision=Math.max(Date.now(),revision+1);
+ s._savedRevision=revision;
+ persistCopy(JSON.parse(JSON.stringify(s)),baseRevision);
+ if(!persistAsked)requestPersistence();
+}
 function changed(){save();render()}
 function theme(){document.documentElement.dataset.theme=s.settings.theme==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):s.settings.theme;}
 const nav=[['home','⌂','Главная'],['calendar','▦','Календарь'],['tx','↕','Расходы'],['goals','◎','Цели'],['assistant','✳','Помощник']];
@@ -51,7 +99,7 @@ function calendar(q){let d=F.parse(month+'-01'),n=new Date(d.getFullYear(),d.get
 function transactions(){let rows=s.tx.filter(x=>(filter==='all'||x.kind===filter)&&[x.title,x.category,x.note].join(' ').toLowerCase().includes(search.toLowerCase())).sort((a,b)=>b.date.localeCompare(a.date)||b.created-a.created);let mt=today().slice(0,7),tx=s.tx.filter(x=>x.date.startsWith(mt));let exp=tx.filter(x=>x.kind==='expense'),total=F.sum(exp.map(x=>x.amount));return `<div class="heading"><h2>Операции</h2>${btn('addExpense','＋ Добавить','primary small')}</div><div class="grid">${metric('Доходы за месяц',F.sum(tx.filter(x=>x.kind==='income').map(x=>x.amount)))}${metric('Расходы за месяц',total)}</div><h2>Структура расходов</h2><div class="card">${cats.map(c=>[c,F.sum(exp.filter(x=>x.category===c).map(x=>x.amount))]).filter(a=>a[1]).sort((a,b)=>b[1]-a[1]).map(([c,n])=>`<div class="line"><small>${esc(c)}</small><b>${rub(n)}</b></div><div class="bar"><i style="width:${100*n/total}%"></i></div>`).join('')||'<small>Пока нет расходов</small>'}</div><input id="search" placeholder="Поиск по операциям" value="${esc(search)}"><div class="row" style="margin:10px 0">${[['all','Все'],['expense','Расходы'],['income','Доходы']].map(([k,t])=>btn('filter',t,k===filter?'primary small':'small',k)).join('')}</div><div class="card">${rows.map(rowTx).join('')||'<div class="empty">Нет операций</div>'}</div>${btn('csv','Выгрузить операции','full')}`}
 function goals(q){const modeNames={manual:'Ручной план',deadline:'К определённой дате',fast:'Как можно быстрее',open:'Бессрочная копилка'};const needsData=q.goals.some(g=>g.mode!=='manual')&&q.living.weekly===null;return `<div class="heading"><h2>Цели</h2>${btn('addGoal','＋ Цель','primary small')}</div><div class="card"><h3>Автоматический недельный план</h3>${q.living.weekly===null?'<p class="muted">Для автоматических переводов укажите обычные расходы за неделю в настройках или накопите историю завершённых недель.</p>':`<p>Обычные расходы: <b>${rub(q.living.weekly)} в неделю</b></p><small>Источник: ${q.living.source}${q.living.weeks?' ('+q.living.weeks+' нед.)':''}. До конца зарплатного периода защищено от автопополнений ${rub(q.livingNeed)} на повседневные расходы.</small>`}${needsData?'<p class="warn">Автопополнения пока приостановлены.</p>':''}${btn('settings','Настроить расходы','small')}</div>${q.goals.map(g=>`<div class="card"><div class="line"><h3>${esc(g.title)}</h3><small>${['Высокий','Средний','Низкий'][g.priority-1]}</small></div><small>${modeNames[g.mode]}</small><b class="metric">${rub(g.saved)}</b><small>${g.target?'из '+rub(g.target):'Бессрочная цель'}</small>${g.target?`<progress value="${Math.min(g.saved,g.target)}" max="${g.target}"></progress>`:''}<div class="listitem"><div class="line"><small>Недельный план</small><b>${rub(g.weekly)}</b></div><div class="line"><small>Внесено за неделю</small><b>${rub(g.added)}</b></div><div class="line"><small>Доступно до конца недели</small><b>${rub(g.allocation)}</b></div></div>${g.target?`<p>${g.remaining===0?'Цель достигнута!':g.projected?'Прогноз: '+date(g.projected)+' '+F.parse(g.projected).getFullYear():'Пока нет надёжного прогноза'}</p>`:''}${g.deadline?`<small>Желаемый срок: ${date(g.deadline)} ${F.parse(g.deadline).getFullYear()}</small>`:''}${g.atRisk?'<p class="warn">Срок под угрозой: текущий доступный темп ниже необходимого.</p>':''}${g.want>g.allocation?`<p class="warn">Не хватает ${rub(g.want-g.allocation)} до недельного плана.</p>`:''}<div class="row" style="margin-top:10px">${btn('topup','Пополнить','primary small',g.id)}${btn('withdraw','Вернуть','small',g.id)}${btn('editGoal','Изменить','small',g.id)}${btn('delGoal','Удалить','small',g.id)}</div>${g.history.length?`<details><summary>История пополнений</summary>${g.history.slice().reverse().map(h=>`<div class="line"><small>${date(h.date)}</small><b>${rub(h.amount)}</b></div>`).join('')}</details>`:''}</div>`).join('')||'<div class="card empty">Создайте цель для еженедельных накоплений</div>'}<p class="muted">Прогноз предполагает сохранение текущего доступного темпа. Он меняется при новых доходах, расходах и переводах. Неучтённые будущие доходы не используются.</p>`}
 function assistant(q){let rows=F.forecast(s),total=F.sum(rows.map(x=>x.estimate)),un=s.tx.filter(x=>x.kind==='expense'&&!x.billId&&!s.feedback[x.id]&&F.unusual(s,x));return `<h2>Финансовый помощник</h2>${eveningCard()}<div class="card"><h3>Дневной бюджет</h3><b class="metric">${rub(q.daily)}</b><p class="muted">Из общего остатка вычтены резервы платежей, уже накопленные деньги, защитный остаток и доступный недельный план целей. Свободные деньги поделены на ${q.days} дн. с округлением вниз до копейки.</p></div><div class="card"><h3>Прогноз расходов на неделю</h3>${rows.length?`<b class="metric">${rub(total)}</b>${rows.map(r=>`<div class="listitem line"><div><b>${esc(r.category)}</b><br><small>Прошлая неделя: ${rub(r.last)} · Уверенность: ${r.confidence}</small></div><b>${rub(r.estimate)}</b></div>`).join('')}<p class="muted">Оценка на основе одной или двух завершённых недель. Обязательные платежи исключены. Это не гарантия.</p>`:'<p class="muted">Нужны данные хотя бы одной завершённой недели.</p>'}</div>${un.length?`<h2>Необычные расходы</h2>${un.map(x=>`<div class="card"><b>${esc(x.title)} · ${rub(x.amount)}</b><p>Сумма заметно выше обычных расходов категории. Это разовая покупка?</p><div class="row">${btn('feedbackOnce','Разовая','small',x.id)}${btn('feedbackNormal','Обычная','small',x.id)}</div></div>`).join('')}`:''}<div class="card"><h3>Рекомендации</h3>${q.shortage?`<p class="warn">Сократите необязательные расходы: дефицит ${rub(q.shortage)}.</p>`:`<p>Сохраняйте расходы в пределах ${rub(q.daily)} в день.</p>`}${q.goals.some(g=>g.want>g.allocation)?'<p>На все недельные планы не хватает средств. Сначала пополняйте высокоприоритетные цели.</p>':''}<small>Локальный расчётный помощник. Ответы на необычные расходы учитываются при следующих проверках. Внешняя языковая модель не подключена.</small></div>`}
-function settings(){return `<h2>Настройки</h2><form id="settings-form" class="card">${amt('opening','Остаток на момент начала учёта',s.settings.opening,-1000000000)}${amt('safety','Защитный остаток',s.settings.safety)}${inp('weeklyLiving','Обычные расходы в неделю, ₽ (необязательно)',s.settings.weeklyLiving==null?'':val(s.settings.weeklyLiving),'number','inputmode="decimal" min="0" step="0.01"')}<small>Без аренды и других платежей из календаря. Оставьте пустым для оценки по завершённым неделям. Пока истории нет, автоматические цели не резервируют деньги.</small>${select('theme','Оформление',[['auto','Как на телефоне'],['light','Светлое'],['dark','Тёмное']],s.settings.theme)}<p class="muted">Периоды фиксированы: 1–15 и 16–последнее число. Не включайте в начальный остаток доходы, которые уже внесены в историю.</p><button class="primary full" type="submit">Сохранить</button></form><div class="card"><h3>Напоминание в 20:00</h3><p>Создайте в приложении «Напоминания» на iPhone ежедневное напоминание на 20:00: «Баланс: проверить вечерние копилки». Затем открывайте значок «Баланс» на экране Домой. Суммы рассчитываются при открытии; закрытое веб-приложение не может отправлять уведомление с новой суммой по расписанию без сервера.</p></div><div class="card"><h3>Хранение на телефоне</h3><p>Версия 2.3. Все изменения сохраняются автоматически. Резервную копию не нужно загружать при каждом открытии.</p><p id="persist-state" class="muted">${durable?'Защита от автоматической очистки предоставлена системой.':'Система пока не подтвердила защиту от автоматической очистки.'}</p>${btn('persist','Запросить постоянное хранение','full')}<p class="muted">Запускайте приложение с одного и того же значка. Резервная копия нужна на случай удаления данных сайта или смены телефона.</p>${btn('backup','Скачать резервную копию','full')}<label>Восстановить из файла<input type="file" id="restore" accept=".json,application/json"></label></div>${btn('reset','Удалить все данные','danger full')}`}
+function settings(){return `<h2>Настройки</h2><form id="settings-form" class="card">${amt('opening','Остаток на момент начала учёта',s.settings.opening,-1000000000)}${amt('safety','Защитный остаток',s.settings.safety)}${inp('weeklyLiving','Обычные расходы в неделю, ₽ (необязательно)',s.settings.weeklyLiving==null?'':val(s.settings.weeklyLiving),'number','inputmode="decimal" min="0" step="0.01"')}<small>Без аренды и других платежей из календаря. Оставьте пустым для оценки по завершённым неделям. Пока истории нет, автоматические цели не резервируют деньги.</small>${select('theme','Оформление',[['auto','Как на телефоне'],['light','Светлое'],['dark','Тёмное']],s.settings.theme)}<p class="muted">Периоды фиксированы: 1–15 и 16–последнее число. Не включайте в начальный остаток доходы, которые уже внесены в историю.</p><button class="primary full" type="submit">Сохранить</button></form><div class="card"><h3>Напоминание в 20:00</h3><p>Создайте в приложении «Напоминания» на iPhone ежедневное напоминание на 20:00: «Баланс: проверить вечерние копилки». Затем открывайте значок «Баланс» на экране Домой. Суммы рассчитываются при открытии; закрытое веб-приложение не может отправлять уведомление с новой суммой по расписанию без сервера.</p></div><div class="card"><h3>Хранение на телефоне</h3><p>Версия 2.4. Все изменения сохраняются автоматически. Резервную копию не нужно загружать при каждом открытии.</p><p id="persist-state" class="muted">${durable?'Защита от автоматической очистки предоставлена системой.':'Система пока не подтвердила защиту от автоматической очистки.'}</p>${btn('persist','Запросить постоянное хранение','full')}<p class="muted">Запускайте приложение с одного и того же значка. Резервная копия нужна на случай удаления данных сайта или смены телефона.</p>${btn('backup','Скачать резервную копию','full')}<label>Восстановить из файла<input type="file" id="restore" accept=".json,application/json"></label></div>${btn('reset','Удалить все данные','danger full')}`}
 function render(){theme();let q=F.snapshot(s);app.innerHTML=`<header><div><div class="eyebrow">Личные финансы</div><h1>Баланс<b>.</b></h1></div><div class="row"><small>${date(today())}</small>${btn('settings','⚙','small')}</div></header><div id="status" role="status">${esc(storage)}</div>${({home,calendar,tx:transactions,goals,assistant,settings}[tab])(q)}<nav>${nav.map(([k,icon,t])=>`<button data-act="tab" data-id="${k}" class="${tab===k?'active':''}"><span>${icon}</span>${t}</button>`).join('')}</nav>`}
 function form(title,body,submit){modal.innerHTML=`<div class="heading"><h2>${esc(title)}</h2><button data-close type="button">×</button></div><form>${body}<p class="warn" id="form-error"></p><button class="primary full" type="submit">Сохранить</button></form>`;modal.querySelector('[data-close]').onclick=()=>modal.close();modal.querySelector('form').onsubmit=e=>{e.preventDefault();try{submit(Object.fromEntries(new FormData(e.target)));modal.close();changed()}catch(err){modal.querySelector('#form-error').textContent=err.message}};modal.showModal()}
 function positive(v){let n=money(v);if(!Number.isSafeInteger(n)||n<=0)throw Error('Введите положительную сумму');return n}
@@ -68,8 +116,9 @@ app.addEventListener('submit',e=>{if(e.target.id!=='settings-form')return;e.prev
 app.addEventListener('input',e=>{if(e.target.id==='search'){search=e.target.value;let pos=e.target.selectionStart;render();let input=$('#search');input.focus();input.setSelectionRange(pos,pos)}});
 app.addEventListener('change',async e=>{if(e.target.id!=='restore'||!e.target.files[0])return;try{let o=JSON.parse(await e.target.files[0].text());if(!validBackup(o))throw Error('Неподходящий или повреждённый файл');if(confirm('Заменить текущие данные резервной копией?')){s=o;changed()}}catch(err){alert(err.message)}e.target.value=''});
 async function init(){
- let local=localRead(), remote=null, dbOK=false;
+ let remote=null, dbOK=false;
  try{db=await openDB();remote=await dbRead();dbOK=true}catch{if(db){try{db.close()}catch{}db=null}}
+ const local=localRead();
  // Legacy fallback takes precedence when both old copies have no revision:
  // older versions wrote it only when the main database write failed.
  const candidates=[local.data,remote].filter(safeValid).sort((a,b)=>rev(b)-rev(a));
@@ -79,7 +128,7 @@ async function init(){
  app.innerHTML='<header><h1>Баланс</h1></header><div class="card"><h2>Проверка хранилища</h2><p>Не удалось прочитать сохранённые данные. Мы не будем перезаписывать их пустой базой.</p><button id="retry-load" class="primary full">Повторить загрузку</button><label>Восстановить из файла<input type="file" id="recover-file" accept=".json,application/json"></label><p class="muted">Если это первый запуск и данных точно нет, можно начать новый учёт.</p><button id="new-local" class="full">Начать новый учёт</button></div>';
  $('#retry-load').onclick=()=>location.reload();$('#new-local').onclick=()=>{if(confirm('Начать новый учёт? Существующие недоступные данные могут быть перезаписаны.')){s=F.empty();changed()}};
  $('#recover-file').onchange=async e=>{try{let x=JSON.parse(await e.target.files[0].text());if(!safeValid(x))throw Error('Неподходящая копия');if(confirm('Восстановить данные из файла?')){s=x;revision=Math.max(revision,rev(x));changed()}}catch(err){alert(err.message)}};
- }else{status('Локальное хранилище готово · версия 2.3');render();}
+ }else{status('Локальное хранилище готово · версия 2.4');render();}
  try{durable=!!(await navigator.storage?.persisted?.());persistLabel()}catch{}
  if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
 }
@@ -87,5 +136,5 @@ init();
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',theme);
 
 // Refresh the local-date recommendation when returning to the app or crossing 20:00.
-let eveningStamp='';function checkEvening(){if(!app.querySelector('header')||modal.open)return;let stamp=today()+'-'+(new Date().getHours()>=20);if(stamp!==eveningStamp){eveningStamp=stamp;if(['home','assistant','goals'].includes(tab)&&!document.hidden)render();}}
+let eveningStamp='';function checkEvening(){if(!app.querySelector('nav')||modal.open)return;let stamp=today()+'-'+(new Date().getHours()>=20);if(stamp!==eveningStamp){eveningStamp=stamp;if(['home','assistant','goals'].includes(tab)&&!document.hidden)render();}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){eveningStamp='';checkEvening()}});window.addEventListener('pageshow',checkEvening);setInterval(checkEvening,30000);

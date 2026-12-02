@@ -12,6 +12,7 @@ const week=s=>add(s,-((parse(s).getDay()+6)%7));
 const nextMonth=(s,anchor)=>{let d=parse(s), y=d.getFullYear(),m=d.getMonth()+1;return day(new Date(y,m,Math.min(anchor,new Date(y,m+1,0).getDate())))};
 const sum=xs=>xs.reduce((a,b)=>a+b,0);
 const empty=()=>({version:2,settings:{opening:0,safety:0,theme:'auto',weeklyLiving:null},tx:[],bills:[],goals:[],feedback:{}});
+const isOrdinaryExpense=x=>x.kind==='expense'&&!x.billId&&x.category!=='Обязательные платежи';
 // A user-entered weekly living budget takes precedence over recorded history.
 function livingEstimate(s,t=day()){
  const configured=s.settings.weeklyLiving;
@@ -21,7 +22,7 @@ function livingEstimate(s,t=day()){
  for(let i=1;i<=2;i++){
   const a=add(w,-7*i),b=add(a,7);
   if(!first||first>a)continue;
-  const rows=tx.filter(x=>x.kind==='expense'&&!x.billId&&x.category!=='Обязательные платежи'&&x.date>=a&&x.date<b);
+  const rows=tx.filter(x=>isOrdinaryExpense(x)&&x.date>=a&&x.date<b);
   if(rows.length)samples.push(sum(rows.filter(x=>s.feedback[x.id]!=='разовый').map(x=>x.amount)));
  }
  return samples.length?{weekly:Math.ceil(sum(samples)/samples.length),source:'история',weeks:samples.length}:{weekly:null,source:'нет данных',weeks:0};
@@ -31,7 +32,7 @@ function snapshot(s,t=day()){
  const active=s.bills.filter(b=>!b.paid),goalSaved=sum(s.goals.map(g=>g.saved));
  const bills=active.map(b=>{let distance=period(b.due)-period(t),lead=b.split?2:1, fraction=Math.max(0,Math.min(1,(lead-distance)/lead));let target=Math.min(b.amount,Math.ceil(b.amount*fraction));return {...b,target:Math.max(target,b.reserved),extra:Math.max(0,target-b.reserved)}}).sort((a,b)=>a.due.localeCompare(b.due));
  const billReserve=sum(bills.map(b=>b.target)),safety=s.settings.safety,n=days(t,end(t))+1,w=week(t),weekDays=7-days(w,t);
- const living=livingEstimate(s,t),todayOrdinary=sum(tx.filter(x=>x.kind==='expense'&&!x.billId&&x.category!=='Обязательные платежи'&&x.date===t).map(x=>x.amount));
+ const living=livingEstimate(s,t),todayOrdinary=sum(tx.filter(x=>isOrdinaryExpense(x)&&x.date===t).map(x=>x.amount));
  const livingNeed=living.weekly===null?0:Math.ceil(living.weekly*(n-1)/7)+Math.max(0,Math.ceil(living.weekly/7)-todayOrdinary);
  const cash=Math.max(0,balance-billReserve-goalSaved-safety),surplus=Math.max(0,cash-livingNeed);
  const goals=[...s.goals].sort((a,b)=>a.priority-b.priority).map(g=>{
@@ -81,7 +82,19 @@ function evening(s,t=day()){
  return {date:t,remainingDays,goals,total:sum(goals.map(g=>g.recommended)),already:sum(goals.map(g=>g.todayAdded))};
 }
 function forecast(s,t=day()){
- const w=week(t),old=add(w,-7),prior=add(w,-14), rows=s.tx.filter(x=>x.kind==='expense'&&!x.billId&&x.date>=prior&&x.date<w);const grouped={};for(const x of rows){let a=grouped[x.category]??=[0,0];a[x.date>=old?1:0]+=x.amount;}return Object.entries(grouped).map(([category,a])=>({category,last:a[1],estimate:Math.round((a[0]?a[0]+a[1]:2*a[1])/2),confidence:a[0]&&a[1]?'средняя':'низкая'})).filter(x=>x.estimate>0).sort((a,b)=>b.estimate-a.estimate);
+ const currentWeek=week(t), lastWeek=add(currentWeek,-7), priorWeek=add(currentWeek,-14);
+ const rows=s.tx.filter(x=>isOrdinaryExpense(x)&&s.feedback[x.id]!=='разовый'&&x.date>=priorWeek&&x.date<currentWeek);
+ const grouped=Object.create(null);
+ for(const expense of rows){
+  const weeklyTotals=grouped[expense.category]??=[0,0];
+  weeklyTotals[expense.date>=lastWeek?1:0]+=expense.amount;
+ }
+ return Object.entries(grouped).map(([category,[prior,last]])=>({
+  category,
+  last,
+  estimate:prior?Math.round((prior+last)/2):last,
+  confidence:prior&&last?'средняя':'низкая',
+ })).filter(row=>row.estimate>0).sort((a,b)=>b.estimate-a.estimate);
 }
 function unusual(s,x){let a=s.tx.filter(y=>y.id!==x.id&&y.kind==='expense'&&!y.billId&&y.category===x.category&&s.feedback[y.id]!=='разовый').map(y=>y.amount).sort((a,b)=>a-b);let m=a[Math.floor(a.length/2)]||0;return a.length>=3&&x.amount>Math.max(2*m,m+100000);}
 const api={day,parse,add,period,end,start,days,week,nextMonth,sum,empty,snapshot,evening,forecast,unusual,livingEstimate};if(typeof module!=='undefined')module.exports=api;else root.Finance=api;
