@@ -11,6 +11,17 @@ test('Приоритет целей и защитный остаток',()=>{let
 test('Дефицит и нулевой дневной бюджет',()=>{let s=F.empty();s.bills=[rent()];let q=F.snapshot(s,'2026-12-01');assert.equal(q.shortage,1250000);assert.equal(q.daily,0)});
 test('Будущие доходы не увеличивают текущий остаток',()=>{let s=fresh();s.tx=[{kind:'income',date:'2026-12-16',amount:1000000}];assert.equal(F.snapshot(s,'2026-12-02').balance,6000000)});
 test('Прогноз по завершённым неделям',()=>{let s=fresh();s.tx=[{kind:'expense',category:'Продукты',amount:1250000,date:'2026-11-25'},{kind:'expense',category:'Продукты',amount:750000,date:'2026-11-18'}];assert.equal(F.forecast(s,'2026-12-02')[0].estimate,1000000)});
+test('Прогноз повседневных расходов исключает разовые покупки и обязательные платежи',()=>{
+ const s=fresh();
+ s.tx=[
+  {id:'groceries',kind:'expense',category:'Продукты',amount:120000,date:'2026-11-25'},
+  {id:'one-off',kind:'expense',category:'Продукты',amount:500000,date:'2026-11-25'},
+  {id:'calendar-bill',kind:'expense',category:'Жильё',billId:'rent',amount:2500000,date:'2026-11-25'},
+  {id:'manual-bill',kind:'expense',category:'Обязательные платежи',amount:90000,date:'2026-11-25'},
+ ];
+ s.feedback['one-off']='разовый';
+ assert.deepEqual(F.forecast(s,'2026-12-02'),[{category:'Продукты',last:120000,estimate:120000,confidence:'низкая'}]);
+});
 test('Разовые расходы исключаются из типичной суммы',()=>{let s=fresh();s.tx=[10000,11000,12000,500000].map((amount,i)=>({id:String(i),kind:'expense',category:'Продукты',amount}));s.feedback['3']='разовый';assert.equal(F.unusual(s,{id:'x',kind:'expense',category:'Продукты',amount:200000}),true)});
 const goal=(id,weekly,priority=1)=>({id,title:id,saved:0,target:0,weekly,priority,history:[]});
 test('В понедельник недельный план делится на семь',()=>{let s=fresh();s.goals=[goal('g',700000)];assert.equal(F.evening(s,'2026-11-30').total,100000)});
