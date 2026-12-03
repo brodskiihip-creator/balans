@@ -45,4 +45,45 @@ test('Неполная первая неделя не считается над�
 test('При недостижимой дате выводится предупреждение',()=>{let s=fresh();s.settings.weeklyLiving=0;s.goals=[auto('g','deadline',{target:999999999,deadline:'2026-12-03'})];assert.equal(F.snapshot(s,'2026-12-02').goals[0].atRisk,true)});
 test('Цель со сроком сегодня не делит перевод на оставшиеся дни недели',()=>{let s=fresh();s.settings.weeklyLiving=0;s.goals=[auto('g','deadline',{target:100000,deadline:'2026-12-02'})];assert.equal(F.evening(s,'2026-12-02').total,100000)});
 test('Резерв расходов уменьшается с учётом уже записанных трат сегодня',()=>{let s=fresh();s.settings.weeklyLiving=700000;s.tx=[{kind:'expense',amount:40000,date:'2026-12-02',category:'Продукты'}];let q=F.snapshot(s,'2026-12-02');assert.equal(q.livingNeed,1360000)});
+test('Остаток на сегодня уменьшается на весь расход и обновляется при правке и удалении',()=>{
+ const s=fresh(), date='2026-12-01';
+ assert.equal(F.snapshot(s,date).daily,400000);
+ s.tx.push({kind:'expense',category:'Продукты',amount:65010,date});
+ assert.equal(F.snapshot(s,date).daily,334990);
+ s.tx[0].amount=125000;
+ assert.equal(F.snapshot(s,date).daily,275000);
+ s.tx.pop();
+ assert.equal(F.snapshot(s,date).daily,400000);
+});
+test('Перерасход обнуляет остаток на сегодня, а завтра бюджет считается заново',()=>{
+ const s=fresh();
+ s.tx.push({kind:'expense',category:'Продукты',amount:500000,date:'2026-12-01'});
+ assert.equal(F.snapshot(s,'2026-12-01').daily,0);
+ assert.equal(F.snapshot(s,'2026-12-02').daily,392857);
+});
+test('Из дневного бюджета списывается только непокрытая часть платежа из календаря',()=>{
+ const date='2026-12-01';
+ for(const reserved of [0,22500,30000]){
+  const s=fresh();
+  const bill={...rent(),amount:30000,reserved};
+  s.bills=[bill];
+  const before=F.snapshot(s,date);
+  bill.paid=true;
+  bill.reserved=0;
+  s.tx.push({kind:'expense',amount:bill.amount,billId:bill.id,oldReserve:reserved,date});
+  const after=F.snapshot(s,date);
+  assert.equal(after.daily,before.daily-(bill.amount-Math.max(reserved,15000)));
+  assert.equal(after.todaySpent,bill.amount);
+ }
+});
+test('Автоматический перерасчёт накоплений не возвращает потраченную сумму в дневной лимит',()=>{
+ const s=fresh(), date='2026-12-01';
+ s.settings.weeklyLiving=0;
+ s.goals=[auto('g','open')];
+ const before=F.snapshot(s,date);
+ s.tx.push({kind:'expense',category:'Продукты',amount:10000,date});
+ const after=F.snapshot(s,date);
+ assert.ok(after.goalPlan<before.goalPlan);
+ assert.equal(after.daily,before.daily-10000);
+});
 console.log('Всего '+n+' проверок пройдено');

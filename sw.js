@@ -1,5 +1,5 @@
 const PREFIX='balans-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v2.4.0';
+const CACHE=PREFIX+'v2.4.1';
 const FILES=['./','./index.html','./style.css','./finance.js','./app.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{

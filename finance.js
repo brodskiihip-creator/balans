@@ -27,24 +27,18 @@ function livingEstimate(s,t=day()){
  }
  return samples.length?{weekly:Math.ceil(sum(samples)/samples.length),source:'история',weeks:samples.length}:{weekly:null,source:'нет данных',weeks:0};
 }
-function snapshot(s,t=day()){
- const tx=s.tx.filter(x=>x.date<=t),balance=s.settings.opening+sum(tx.map(x=>x.kind==='income'?x.amount:-x.amount));
- const active=s.bills.filter(b=>!b.paid),goalSaved=sum(s.goals.map(g=>g.saved));
- const bills=active.map(b=>{let distance=period(b.due)-period(t),lead=b.split?2:1, fraction=Math.max(0,Math.min(1,(lead-distance)/lead));let target=Math.min(b.amount,Math.ceil(b.amount*fraction));return {...b,target:Math.max(target,b.reserved),extra:Math.max(0,target-b.reserved)}}).sort((a,b)=>a.due.localeCompare(b.due));
- const billReserve=sum(bills.map(b=>b.target)),safety=s.settings.safety,n=days(t,end(t))+1,w=week(t),weekDays=7-days(w,t);
- const living=livingEstimate(s,t),todayOrdinary=sum(tx.filter(x=>isOrdinaryExpense(x)&&x.date===t).map(x=>x.amount));
- const livingNeed=living.weekly===null?0:Math.ceil(living.weekly*(n-1)/7)+Math.max(0,Math.ceil(living.weekly/7)-todayOrdinary);
- const cash=Math.max(0,balance-billReserve-goalSaved-safety),surplus=Math.max(0,cash-livingNeed);
- const goals=[...s.goals].sort((a,b)=>a.priority-b.priority).map(g=>{
-  const net=sum(g.history.filter(h=>h.date>=w&&h.date<=t).map(h=>h.amount)),added=Math.max(0,net),remaining=g.target?Math.max(0,g.target-g.saved):Infinity;
-  const mode=g.mode||'manual',span=g.deadline?Math.max(1,days(w,g.deadline)+1):7;
-  const need=mode==='deadline'&&g.target&&g.deadline?Math.min(remaining+added,Math.ceil(Math.max(0,g.target-g.saved+net)*Math.min(7,span)/span)):mode==='manual'?Math.min(g.weekly,remaining+added):0;
-  return {...g,mode,added,remaining,weekly:need,want:Math.max(0,Math.min(remaining,need-added)),allocation:0};
- });
+function billTarget(bill,currentPeriod,reserved=bill.reserved){
+ const distance=period(bill.due)-currentPeriod;
+ const lead=bill.split?2:1;
+ const fraction=Math.max(0,Math.min(1,(lead-distance)/lead));
+ return Math.max(reserved,Math.min(bill.amount,Math.ceil(bill.amount*fraction)));
+}
+function fundGoals(requests,surplus,hasLivingEstimate,n,weekDays){
+ const goals=requests.map(goal=>({...goal}));
  // The automatic budget uses only confirmed cash, never an expected salary.
  // Add back this week's completed transfers before estimating the week's share.
  const already=sum(goals.map(g=>g.added));
- let left=surplus,autoLeft=living.weekly===null?0:Math.min(surplus,Math.max(0,Math.floor((surplus+already)*Math.min(7,Math.max(n,weekDays))/Math.max(7,n))-already));
+ let left=surplus,autoLeft=hasLivingEstimate?Math.min(surplus,Math.max(0,Math.floor((surplus+already)*Math.min(7,Math.max(n,weekDays))/Math.max(7,n))-already)):0;
  const allocate=(g,amount)=>{g.allocation=Math.min(left,amount);left-=g.allocation;autoLeft=Math.max(0,autoLeft-g.allocation)};
  for(const priority of [1,2,3]){
   const group=goals.filter(g=>g.priority===priority);
@@ -58,6 +52,41 @@ function snapshot(s,t=day()){
   }
   for(const g of group.filter(g=>g.mode==='fast'||g.mode==='open')){g.weekly=g.added+g.allocation;g.want=g.allocation;}
  }
+ return goals;
+}
+function snapshot(s,t=day()){
+ const tx=s.tx.filter(x=>x.date<=t),balance=s.settings.opening+sum(tx.map(x=>x.kind==='income'?x.amount:-x.amount));
+ const currentPeriod=period(t),goalSaved=sum(s.goals.map(g=>g.saved));
+ const bills=s.bills.filter(b=>!b.paid).map(b=>{
+  const target=billTarget(b,currentPeriod);
+  return {...b,target,extra:target-b.reserved};
+ }).sort((a,b)=>a.due.localeCompare(b.due));
+ const billReserve=sum(bills.map(b=>b.target)),safety=s.settings.safety,n=days(t,end(t))+1,w=week(t),weekDays=7-days(w,t);
+ const living=livingEstimate(s,t);
+ const todayExpenses=tx.filter(x=>x.kind==='expense'&&x.date===t);
+ const todaySpent=sum(todayExpenses.map(x=>x.amount));
+ const todayOrdinary=sum(todayExpenses.filter(isOrdinaryExpense).map(x=>x.amount));
+ const paidBills=new Map(s.bills.filter(b=>b.paid).map(b=>[b.id,b]));
+ const todayBudgetSpent=sum(todayExpenses.map(expense=>{
+  if(!expense.billId)return expense.amount;
+  const bill=paidBills.get(expense.billId);
+  const confirmed=expense.oldReserve||0;
+  const covered=bill?billTarget(bill,currentPeriod,confirmed):confirmed;
+  return Math.max(0,expense.amount-covered);
+ }));
+ const livingPerDay=Math.ceil((living.weekly??0)/7);
+ const laterLiving=Math.ceil((living.weekly??0)*(n-1)/7);
+ const livingNeed=laterLiving+Math.max(0,livingPerDay-todayOrdinary);
+ const afterReserves=balance-billReserve-goalSaved-safety;
+ const surplus=Math.max(0,afterReserves-livingNeed);
+ const requests=[...s.goals].sort((a,b)=>a.priority-b.priority).map(g=>{
+  const net=sum(g.history.filter(h=>h.date>=w&&h.date<=t).map(h=>h.amount)),added=Math.max(0,net),remaining=g.target?Math.max(0,g.target-g.saved):Infinity;
+  const mode=g.mode||'manual',span=g.deadline?Math.max(1,days(w,g.deadline)+1):7;
+  const need=mode==='deadline'&&g.target&&g.deadline?Math.min(remaining+added,Math.ceil(Math.max(0,g.target-g.saved+net)*Math.min(7,span)/span)):mode==='manual'?Math.min(g.weekly,remaining+added):0;
+  return {...g,mode,added,remaining,weekly:need,want:Math.max(0,Math.min(remaining,need-added)),allocation:0};
+ });
+ const hasLivingEstimate=living.weekly!==null;
+ const goals=fundGoals(requests,surplus,hasLivingEstimate,n,weekDays);
  for(const g of goals){
   g.fundedWeekly=g.added+g.allocation;
   g.transferDays=g.mode==='deadline'&&g.deadline?Math.max(1,Math.min(weekDays,days(t,g.deadline)+1)):weekDays;
@@ -69,8 +98,14 @@ function snapshot(s,t=day()){
   }
   g.atRisk=!!(g.target&&g.remaining>0&&g.deadline&&(!g.projected||g.projected>g.deadline||g.deadline<t));
  }
- const goalPlan=sum(goals.map(g=>g.allocation)),available=balance-billReserve-goalSaved-safety-goalPlan;
- return {balance,bills,billReserve,goalSaved,safety,goals,goalPlan,living,livingNeed,free:Math.max(0,available),shortage:Math.max(0,-available),daily:Math.floor(Math.max(0,available)/n),days:n,start:start(t),end:end(t),spent:sum(tx.filter(x=>x.kind==='expense'&&x.date>=start(t)).map(x=>x.amount)),todaySpent:sum(tx.filter(x=>x.kind==='expense'&&x.date===t).map(x=>x.amount))};
+ const goalPlan=sum(goals.map(g=>g.allocation)),available=afterReserves-goalPlan;
+ // Rebuild today's starting allowance without letting reduced goal allocations offset purchases.
+ const beforeSpending=afterReserves+todayBudgetSpent;
+ const beforeSurplus=Math.max(0,beforeSpending-laterLiving-livingPerDay);
+ const beforeGoalPlan=beforeSurplus===surplus?goalPlan:sum(fundGoals(requests,beforeSurplus,hasLivingEstimate,n,weekDays).map(g=>g.allocation));
+ const allowance=Math.floor((beforeSpending-beforeGoalPlan)/n);
+ const daily=Math.max(0,Math.min(available,allowance-todayBudgetSpent));
+ return {balance,bills,billReserve,goalSaved,safety,goals,goalPlan,living,livingNeed,free:Math.max(0,available),shortage:Math.max(0,-available),daily,days:n,start:start(t),end:end(t),spent:sum(tx.filter(x=>x.kind==='expense'&&x.date>=start(t)).map(x=>x.amount)),todaySpent,todayBudgetSpent};
 }
 function evening(s,t=day()){
  const q=snapshot(s,t),remainingDays=7-days(week(t),t);
