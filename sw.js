@@ -1,7 +1,7 @@
-importScripts('./finance.js');
+importScripts('./finance.js','./manager.js');
 const PREFIX='balans-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v2.4.2-version-label';
-const FILES=['./','./index.html','./style.css','./finance.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE=PREFIX+'v3.0';
+const FILES=['./','./index.html','./style.css','./finance.js','./manager.js','./manager-view.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
@@ -32,16 +32,17 @@ function readPushState() {
   });
 }
 async function showEveningNotice() {
-  let body='Откройте «Баланс», чтобы посмотреть сумму для копилок.';
+  let body='Откройте «Баланс», чтобы подвести итоги дня.';
   try {
     const state=await readPushState();
-    const result=state && Finance.evening(state);
-    if (Number.isSafeInteger(result?.total) && result.total>=0) {
-      const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2}).format(result.total/100);
-      body=result.total ? 'Сегодня в копилки: '+amount+'.' : 'Сегодня пополнять копилки не нужно.';
+    const result=state&&BalansManager.summary(state,Finance.day());
+    if (Number.isSafeInteger(result?.savings)) {
+      const amount=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',maximumFractionDigits:2});
+      body=result.overspend?'Перерасход '+amount.format(result.overspend/100)+'.':
+        'Экономия '+amount.format(result.savings/100)+'. Откройте приложение, чтобы подвести итоги.';
     }
   } catch {}
-  return self.registration.showNotification('Баланс · вечерние копилки',{
+  return self.registration.showNotification('Баланс · итоги дня',{
     body,tag:'balans-evening-'+Finance.day(),icon:'./icon-192.png'
   });
 }
