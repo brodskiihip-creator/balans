@@ -24,7 +24,7 @@
     el.hidden = !worker;
     if (!worker) return;
     const state = load(), has = state?.enabled === true;
-    el.innerHTML = '<h3>Уведомление о копилках в 20:00</h3><small>Сумма считается на телефоне. Сервис получает только подписку и часовой пояс.</small>'
+    el.innerHTML = '<h3>Итоги дня в 20:00</h3><small>Сумма считается на телефоне. Сервис получает только подписку и часовой пояс.</small>'
       + (has ? '<div class="row"><button class="small" data-push="test">Проверить</button><button class="small" data-push="off">Выключить</button></div>' :
         '<label>Код подключения<input id="push-code" type="password" autocomplete="off"></label><button class="small" data-push="on">Включить</button>')
       + '<small id="push-status" role="status"></small>';

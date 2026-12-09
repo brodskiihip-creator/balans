@@ -1,0 +1,206 @@
+'use strict';
+
+function moneyLine(label,amount){
+ return `<div class="listitem line"><small>${esc(label)}</small><b>${rub(amount)}</b></div>`;
+}
+function signedMoney(n){return n>0?`+${rub(n)}`:rub(n);}
+function managerStatus(q){
+ const {state,forecast}=q;
+ const advice=forecast.gap
+  ?forecast.alternative.gap?'Проверьте сроки ближайших платежей и поступлений.':`В сценарии без займа повседневные расходы ограничены ${rub(forecast.alternative.cap)} в день.`
+  :state.id==='risk'?'Направляйте экономию в свободный резерв.':state.id==='wellbeing'?'Часть экономии можно направить на цели.':'Сохраняйте план расходов и распределяйте экономию после итогов дня.';
+ return `<section class="card state ${state.color}"><div class="line"><h3>${esc(state.label)}</h3>${btn('tab','Прогноз','small','assistant')}</div>
+ <p>${esc(state.reason)}</p><p>${esc(advice)}</p>
+ ${forecast.nextSalary?moneyLine(`Остаток до зарплаты · ${date(forecast.nextSalary.date)}`,forecast.beforeSalary):'<small>Добавьте ближайшую зарплату в календаре, чтобы увидеть прогноз до неё.</small>'}
+ ${q.nextBill?moneyLine(`${q.nextBill.title} · ${date(q.nextBill.due)}`,q.nextBill.amount):''}</section>`;
+}
+function pendingReviewDates(q){
+ const m=M.data(s);
+ const accepted=new Set(m.reviews.filter(x=>x.status==='accepted').map(x=>x.date));
+ return [...new Set(m.journal.map(x=>x.date).concat(m.reviews.map(x=>x.date)))]
+  .filter(day=>day<q.date&&!accepted.has(day)).sort().reverse();
+}
+function reviewCard(q){
+ const prior=pendingReviewDates(q)[0];
+ const current=M.data(s).reviews.some(x=>x.date===q.date);
+ const day=new Date().getHours()>=20||current?q.date:prior;
+ if(!day)return '';
+ const r=M.summary(s,day,q.date,q);
+ const accepted=r.old?.status==='accepted';
+ if(r.old?.status==='deferred'&&day===q.date){
+  return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3>${btn('reviewEdit','Продолжить','small',day)}</div><small>Решение отложено</small></section>`;
+ }
+ const amounts=accepted&&!r.requiresCorrection?r.old:r.suggestion;
+ const goals=F.sum(amounts.goals.map(x=>x.amount));
+ const apply=(!accepted||r.requiresCorrection)&&btn('reviewAccept','Принять рекомендацию','primary small',day);
+ return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3><span class="state-text ${r.state.color}">${esc(r.state.label)}</span></div>
+ ${moneyLine('Дневной бюджет',r.limit)}${moneyLine('Фактические расходы',r.totalSpent)}
+ ${r.totalSpent===r.spent?'':moneyLine('Из дневного лимита',r.spent)}
+ ${moneyLine(r.overspend?'Перерасход':'Экономия',r.overspend||r.savings)}
+ ${moneyLine('Прогноз на завтра',r.tomorrowBudget)}${moneyLine(accepted?'Изменение займа после подтверждения':'Изменение оценки займа за день',r.loanChange)}
+ ${r.requiresCorrection?'<p class="warn">Операции или бюджет изменились. Можно скорректировать уже учтённое распределение.</p>':''}
+ <h4>${accepted&&!r.requiresCorrection?'Подтверждённое распределение':'Рекомендуемое распределение'}</h4>
+ ${moneyLine('На будущие расходы',amounts.future)}${moneyLine('В свободный резерв',amounts.reserve)}${moneyLine('На цели',goals)}
+ <div class="row">${apply||''}${btn('reviewEdit','Изменить распределение','small',day)}
+ ${accepted?btn('reviewUndo','Отменить распределение','small',day):btn('reviewDefer','Отложить решение','small',day)}</div>
+ ${prior&&day!==prior?btn('reviewEdit',`Подвести итоги за ${date(prior)}`,'small',prior):''}</section>`;
+}
+function projectionCard(q){
+ const p=q.forecast;
+ const alternative=p.alternative?.gap
+  ?`Даже при нулевых повседневных расходах и паузе в накоплениях не хватает ${rub(p.alternative.gap)} к периоду с ${date(p.alternative.date)}. Проверьте возможность переноса платежей или более раннего поступления денег.`
+  :`При паузе в запланированных пополнениях целей и расходах до ${rub(p.alternative?.cap??0)} в день прогноз обходится без займа.`;
+ return `<section class="card"><div class="line"><h3>Прогноз баланса на 30 дней</h3><small>${q.history.preliminary?'Предварительный':'По истории расходов'}</small></div>
+ ${p.gap?`<p class="warn">Первый кассовый разрыв · ${date(p.firstGap)}</p>${moneyLine('Максимальная нехватка',p.gap)}
+ ${moneyLine('Минимально необходимый заём по прогнозу',p.minimumLoan)}${moneyLine('Оценка займа с запасом',p.recommended)}
+ <p>Ориентир возврата ${p.returnDate?`· ${date(p.returnDate)}`:'пока за пределами прогноза'}</p><p>${esc(alternative)}</p>`:'<p>По внесённым датам кассового разрыва не ожидается.</p>'}
+ ${p.overdue.length?`<p class="warn">Уточните даты неполученных зарплат · ${p.overdue.map(x=>esc(x.title)).join(', ')}.</p>`:''}
+ ${p.undatedDebts.length?`<p class="warn">Без даты возврата ${rub(F.sum(p.undatedDebts.map(x=>x.remaining)))} долга. Добавьте сроки, чтобы учесть их в прогнозе.</p>`:''}
+ <details><summary>Остаток по дням</summary><div class="forecast-list">
+ ${p.rows.map(x=>`<div class="listitem line"><div><b>${date(x.date)}</b><br><small>${x.income?`Поступления ${rub(x.income)} · `:''}Расходы ${rub(x.mandatory+x.spending)}${x.goals?` · Цели ${rub(x.goals)}`:''}</small></div><b class="${x.balance<0?'negative':''}">${rub(x.balance)}</b></div>`).join('')}</div></details>
+ <small>Плановые поступления и платежи учитываются на конец указанного дня. Заём учитывается в остатке после записи о получении.</small></section>`;
+}
+function salaryCard(q){
+ const confirmed=new Map(s.tx.filter(x=>x.salaryId).map(x=>[x.salaryId,x]));
+ const items=M.data(s).salaries.slice().sort((a,b)=>a.date.localeCompare(b.date));
+ const pending=items.filter(x=>!confirmed.has(x.id));
+ const received=items.filter(x=>confirmed.has(x.id)).slice().reverse();
+ function row(p){
+  const actual=confirmed.get(p.id);
+  return `<div class="listitem"><div class="line"><b>${esc(p.title)}</b><b>${rub(actual?.amount??p.amount)}</b></div>
+  <small>${actual?`Получено ${date(actual.date)}`:`Ожидается ${date(p.date)}${p.date<q.date?' · уточните дату':''}`}</small>
+  ${actual?'':`<div class="row">${btn('salaryReceive','Записать поступление','primary small',p.id)}${btn('salaryEdit','Изменить','small',p.id)}${btn('salaryDelete','Удалить','small',p.id)}</div>`}</div>`;
+ }
+ return `<section class="card"><div class="heading"><h3>Зарплаты</h3>${btn('salaryAdd','＋ Запланировать')}</div>
+ ${pending.map(row).join('')||'<small>Нет запланированных зарплат.</small>'}
+ ${received.length?`<details><summary>Полученные зарплаты</summary>${received.map(row).join('')}</details>`:''}</section>`;
+}
+function debtCard(q){
+ const debts=M.debts(s,q.date);
+ function row(loan){
+  return `<div class="listitem"><div class="line"><b>${esc(loan.title)}</b><b>${rub(loan.remaining)}</b></div>
+  <small>Получено ${date(loan.received)} · ${rub(loan.amount)}${loan.due?` · Вернуть до ${date(loan.due)}`:''}</small>
+  ${loan.remaining?`<div class="row">${btn('loanRepay','Записать возврат','primary small',loan.id)}${btn('loanDue','Изменить срок','small',loan.id)}</div>`:'<small> · Погашен</small>'}</div>`;
+ }
+ return `<section class="card"><div class="heading"><h3>Займы</h3>${btn('loanAdd','＋ Записать заём')}</div>
+ ${debts.map(row).join('')||'<small>Нет полученных займов.</small>'}</section>`;
+}
+function insights(q){
+ const a=M.analytics(s,q.date);
+ const period=(name,x)=>`<section class="card"><h3>${name}</h3>${moneyLine('Экономия',x.savings)}
+ ${moneyLine('Средний дневной бюджет',x.avgLimit)}${moneyLine('Средние фактические расходы',x.avgSpent)}
+ <p>${x.withoutOverspend} из ${x.days} учтённых дней без перерасхода. Дней с экономией — ${x.savedDays}, с перерасходом — ${x.overspent}.</p></section>`;
+ const history=M.data(s).reviews.filter(x=>x.status==='accepted').slice().reverse();
+ return `<h2>Аналитика</h2>${period('За неделю',a.week)}${period('За месяц',a.month)}
+ <section class="card"><h3>Привычки и прогноз на следующую неделю</h3>
+ ${moneyLine('Повседневные траты в среднем за день',a.habits.daily)}${moneyLine('В будни',a.habits.weekday)}${moneyLine('В выходные',a.habits.weekend)}
+ ${moneyLine('Повседневные траты в среднем за неделю',a.habits.averageWeekly)}${moneyLine('Прогноз на следующую неделю',a.habits.weekly)}${a.habits.preliminary?'<small>Прогноз предварительный. Уточняется по истории завершённых дней.</small>':''}
+ <details><summary>Расходы по категориям</summary>${a.habits.categories.map(x=>moneyLine(x.category,x.amount)).join('')||'<small>Данных пока мало.</small>'}</details>
+ <p>Регулярные платежи — ${a.recurring}. Нетипичные операции — ${a.unusual}. Выполнено ${a.completedGoals} из ${a.goalCount} целей.</p></section>
+ <section class="card"><h3>Резерв и цели</h3>${moneyLine('Защищённый резерв сейчас',q.safety)}${moneyLine('Направлено на цели из экономии',a.funded)}
+ ${moneyLine('Расчётная нехватка сейчас',q.forecast.gap)}<p>Изменение оценки займа за день ${signedMoney(q.loanChange)}</p>
+ <details><summary>История резерва и кассового разрыва</summary>
+ ${a.trend.slice().reverse().map(x=>`<div class="listitem"><b>${date(x.date)}</b><p>Резерв ${rub(x.reserve)} · Нехватка ${rub(x.gap)}</p></div>`).join('')||'<small>История появится после завершённых дней.</small>'}</details></section>
+ <section class="card"><h3>Точность прогноза расходов</h3>${a.error===null?'<p>Нужны завершённые дни с сохранёнными прогнозами.</p>':`<p>Среднее отклонение ${rub(a.error)} по ${a.predictions} сравнениям прогнозов с фактом.</p>`}</section>
+ <section class="card"><div class="line"><h3>Распределение экономии</h3>${btn('reviewEdit','Итоги сегодня','small',q.date)}</div>
+ ${pendingReviewDates(q).slice(0,14).map(d=>`<div class="listitem line"><small>${date(d)}</small>${btn('reviewEdit','Подвести итоги','small',d)}</div>`).join('')}
+ ${history.map(x=>{const r=M.summary(s,x.date,q.date,q);return `<div class="listitem"><div class="line"><b>${date(x.date)}</b><b>${rub(M.reviewTotal(x))}</b></div>
+ ${r.requiresCorrection?'<p class="warn">Есть изменения для корректировки.</p>':''}<div class="row">${btn('reviewEdit','Изменить','small',x.date)}${btn('reviewUndo','Отменить','small',x.date)}</div></div>`}).join('')||'<small>Распределения появятся после подтверждения вечерних итогов.</small>'}</section>`;
+}
+
+function updateManager(patch){s={...s,manager:{...M.data(s),...patch}};}
+function optionalAmount(fields,key){return fields[key].trim()===''?null:nonnegative(fields[key]);}
+function managerSettings(){
+ const m=M.data(s);
+ return inp('dailyLimit','План расходов на день, ₽ (необязательно)',m.limit===null?'':val(m.limit),'number','min="0" step="0.01" inputmode="decimal"')+
+  amt('reserveMin','Желаемый свободный резерв, ₽',m.reserveMin)+
+  '<small>Без заданного дневного плана лимит определяется по свободным деньгам, обязательствам и ближайшей зарплате.</small>';
+}
+function planSalary(old){
+ form(old?'Изменить план зарплаты':'Запланировать зарплату',
+  inp('title','Название',old?.title??'Зарплата','text','required maxlength="100"')+
+  amt('amount','Ожидаемая сумма, ₽',old?.amount??'')+
+  inp('date','Ожидаемая дата',old?.date??today(),'date','required'),v=>{
+   if(!v.title.trim()||!v.date)throw Error('Укажите название и дату.');
+   const plan={id:old?.id??id(),title:v.title.trim(),amount:positive(v.amount),date:v.date};
+   updateManager({salaries:M.data(s).salaries.filter(x=>x.id!==plan.id).concat(plan)});
+  });
+}
+function postSalary(plan){
+ const candidates=s.tx.filter(x=>x.kind==='income'&&!x.salaryId&&!x.loanId).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30);
+ form('Записать полученную зарплату',
+  select('linked','Связь с операцией',[[ '', 'Записать новый доход'],...candidates.map(x=>[x.id,`${x.title} · ${date(x.date)} · ${rub(x.amount)}`])],'')+
+  amt('amount','Фактическая сумма, ₽',plan.amount)+inp('date','Фактическая дата',today(),'date',`required max="${today()}"`),v=>{
+   if(s.tx.some(x=>x.salaryId===plan.id))throw Error('Эта зарплата уже учтена.');
+   const linked=candidates.find(x=>x.id===v.linked);
+   if(linked){linked.salaryId=plan.id;return;}
+   if(!v.date||v.date>today())throw Error('Укажите дату фактического поступления.');
+   s.tx.push({id:id(),date:v.date,amount:positive(v.amount),kind:'income',title:plan.title,category:'Доход',note:'Полученная зарплата',created:Date.now(),salaryId:plan.id});
+  });
+}
+function addLoan(){
+ form('Записать полученный заём',inp('title','Название','Заём','text','required maxlength="100"')+amt('amount','Получено, ₽')+
+  inp('date','Дата поступления',today(),'date',`required max="${today()}"`)+inp('due','Вернуть до (необязательно)','','date'),v=>{
+   if(!v.title.trim()||!v.date||v.date>today()||(v.due&&v.due<v.date))throw Error('Проверьте даты и название.');
+   const amount=positive(v.amount),loan={id:id(),title:v.title.trim(),due:v.due};
+   updateManager({loans:M.data(s).loans.concat(loan)});
+   s.tx.push({id:id(),date:v.date,amount,kind:'income',title:loan.title,category:'Доход',note:'Полученный заём',created:Date.now(),loanId:loan.id});
+  });
+}
+function repayLoan(loan){
+ form('Записать возврат займа',amt('amount','Возвращено, ₽',loan.remaining),v=>{
+  const amount=positive(v.amount);
+  if(amount>loan.remaining)throw Error('Сумма превышает остаток долга.');
+  const held=M.dashboard(s).bills.find(x=>x.debt&&x.id===loan.id)?.target??0;
+  s.tx.push({id:id(),date:today(),amount,kind:'expense',title:`Возврат · ${loan.title}`,category:'Обязательные платежи',note:'Возврат займа',created:Date.now(),loanId:loan.id,oldReserve:Math.min(held,amount)});
+ });
+}
+function changeLoanDate(loan){
+ form('Срок возврата займа',inp('due','Вернуть до (необязательно)',loan.due,'date'),v=>{
+  if(v.due&&v.due<loan.received)throw Error('Срок возврата должен быть после поступления.');
+  updateManager({loans:M.data(s).loans.map(x=>x.id===loan.id?{...x,due:v.due}:x)});
+ });
+}
+function editReview(day){
+ const r=M.summary(s,day);
+ const initial=r.old?.status==='accepted'&&!r.requiresCorrection?r.old:r.suggestion;
+ const goals=M.release(s,day).goals;
+ const fields=goals.map((goal,i)=>amt(`goal${i}`,`Цель · ${goal.title}`,initial.goals.find(x=>x.id===goal.id)?.amount??0)).join('');
+ form(`Распределение · ${date(day)}`,`<p>Для распределения доступно ${rub(r.available)}.</p>`+
+  amt('future','На будущие расходы, ₽',initial.future)+amt('reserve','В свободный резерв, ₽',initial.reserve)+fields+
+  '<small>Сохранение подтверждает выбранное распределение в учёте. Переводы в банке выполняются вручную.</small>',v=>{
+   s=M.setReview(s,day,{future:nonnegative(v.future),reserve:nonnegative(v.reserve),goals:goals.map((goal,i)=>({id:goal.id,amount:nonnegative(v[`goal${i}`])}))});
+  });
+}
+function manageAction(action,key){
+ if(!/^(salary|loan|review)/.test(action))return false;
+ const m=M.data(s);
+ const loan=M.debts(s).find(x=>x.id===key);
+ const salary=m.salaries.find(x=>x.id===key);
+ try{
+  switch(action){
+   case 'salaryAdd': planSalary(null); break;
+   case 'salaryEdit': if(salary)planSalary(salary); break;
+   case 'salaryReceive': if(salary)postSalary(salary); break;
+   case 'salaryDelete':
+    if(salary&&!s.tx.some(x=>x.salaryId===key)&&confirm('Удалить запланированную зарплату?')){updateManager({salaries:m.salaries.filter(x=>x.id!==key)});changed();}
+    break;
+   case 'loanAdd': addLoan(); break;
+   case 'loanRepay': if(loan?.remaining)repayLoan(loan); break;
+   case 'loanDue': if(loan)changeLoanDate(loan); break;
+   case 'reviewEdit': editReview(key); break;
+   case 'reviewAccept': {
+    const r=M.summary(s,key);
+    if(r.old?.status==='accepted'&&!r.requiresCorrection)break;
+    if(confirm(`Учесть распределение ${rub(r.available)} за ${date(key)}?`)){s=M.setReview(s,key,r.suggestion);changed();}
+    break;
+   }
+   case 'reviewDefer': s=M.deferReview(s,key);changed();break;
+   case 'reviewUndo':
+    if(confirm('Отменить распределение в учёте? Оставшиеся суммы вернутся в свободный остаток.')){s=M.release(s,key);changed();}
+    break;
+   default:return false;
+  }
+ }catch(error){alert(error.message);}
+ return true;
+}

@@ -1,5 +1,5 @@
-const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs'), F=require('./finance.js');
-const script=fs.readFileSync(__dirname+'/app.js','utf8'),key='balans-phone-v2';
+const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs'), F=require('./finance.js'), M=require('./manager.js');
+const script=['manager-view.js','app.js'].map(file=>fs.readFileSync(__dirname+'/'+file,'utf8')).join('\n'),key='balans-phone-v2';
 const clone=x=>x==null?x:JSON.parse(JSON.stringify(x));
 function state(title,revision){let s=F.empty();s.tx=[{id:'a',kind:'income',amount:6000000,title,category:'Доход',note:'',date:F.day(),created:Date.now()}];if(revision!==undefined)s._savedRevision=revision;return s;}
 async function start(disk){
@@ -27,7 +27,7 @@ async function start(disk){
  const indexedDB={open(){let q={};queueMicrotask(()=>{if(disk.dbFail)q.onerror?.();else{q.result=database;q.onsuccess?.()}});return q}};
  const doc={querySelector:get,documentElement:{dataset:{}},addEventListener(){}};
  const windowEvents={};
- const c=vm.createContext({Finance:F,document:doc,window:{addEventListener(type,fn){windowEvents[type]=fn}},navigator:{storage:{persisted:async()=>false,persist:async()=>true}},location:{protocol:'file:'},indexedDB,localStorage,matchMedia:()=>({matches:false,addEventListener(){}}),setInterval(){},setTimeout,clearTimeout,alert:m=>{disk.alert=m},console,Intl,Date,JSON,Number,Math,crypto:globalThis.crypto});
+ const c=vm.createContext({Finance:F,BalansManager:M,document:doc,window:{addEventListener(type,fn){windowEvents[type]=fn}},navigator:{storage:{persisted:async()=>false,persist:async()=>true}},location:{protocol:'file:'},indexedDB,localStorage,matchMedia:()=>({matches:false,addEventListener(){}}),setInterval(){},setTimeout,clearTimeout,alert:m=>{disk.alert=m},console,Intl,Date,JSON,Number,Math,crypto:globalThis.crypto});
  vm.runInContext(script,c);await new Promise(r=>setImmediate(r));await vm.runInContext('queue',c);return {c,read:()=>vm.runInContext('JSON.parse(JSON.stringify(s))',c),run:x=>vm.runInContext(x,c),status:()=>get('#status').textContent,html:()=>get('#app').innerHTML,close:()=>windowEvents.pagehide?.()};
 }
 (async()=>{let n=0;async function test(name,fn){await fn();n++;console.log('OK '+name)}
