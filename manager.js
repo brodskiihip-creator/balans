@@ -2,7 +2,7 @@
 'use strict';
 const F=typeof module==='undefined'?root.Finance:require('./finance.js');
 const HORIZON=30;
-const empty=()=>({limit:null,reserveMin:0,cushionTarget:null,salaries:[],loans:[],reviews:[],journal:[]});
+const empty=()=>({limit:null,reserveMin:0,cushionTarget:null,salaries:[],loans:[],reviews:[],journal:[],reserveReleases:[]});
 const data=s=>s.manager??empty();
 const money=x=>Number.isSafeInteger(x)&&x>=0;
 const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&F.day(F.parse(x))===x;
@@ -12,8 +12,17 @@ const later=(a,b)=>a>b?a:b;
 const weekend=day=>[0,6].includes(F.parse(day).getDay());
 const mean=values=>values.length?Math.round(F.sum(values)/values.length):0;
 const ordinary=(s,x)=>F.isOrdinaryExpense(x)&&s.feedback[x.id]!=='разовый';
-const heldTotal=r=>r?F.sum([r.reserve,r.cushion??0,...r.goals.map(g=>g.amount)]):0;
-const reviewTotal=r=>r?r.future+heldTotal(r):0;
+const savingsTotal=r=>r?F.sum([r.cushion??0,...r.goals.map(g=>g.amount)]):0;
+const reviewTotal=r=>r?r.future+r.reserve+savingsTotal(r):0;
+const isCushionGoal=g=>['подушка','финансовая подушка','подушка безопасности','финансовая подушка безопасности']
+ .includes(g.title.trim().toLocaleLowerCase('ru').replace(/\s+/gu,' '));
+const personalGoals=s=>s.goals.filter(g=>!isCushionGoal(g));
+function allocationView(s,allocation){
+ const cushionIds=new Set(s.goals.filter(isCushionGoal).map(g=>g.id));
+ return {future:allocation.future,reserve:allocation.reserve,
+  cushion:(allocation.cushion??0)+F.sum(allocation.goals.filter(g=>cushionIds.has(g.id)).map(g=>g.amount)),
+  goals:allocation.goals.filter(g=>!cushionIds.has(g.id))};
+}
 
 function valid(s){
  const m=s.manager;
@@ -24,8 +33,12 @@ function valid(s){
  if(!list(m.loans,'id',x=>key(x.id)&&key(x.title)&&(x.due===''||date(x.due))))return false;
  if(!list(m.journal,'date',x=>date(x.date)&&[x.limit,x.reserve,x.gap,x.predicted].every(money)&&
    (x.safeLimit===undefined||money(x.safeLimit))))return false;
+ if(!list(m.reserveReleases??[],'id',x=>key(x.id)&&date(x.date)&&money(x.created)&&money(x.amount)&&x.amount>0&&
+   (x.unfunded===undefined||money(x.unfunded))&&money(x.amount+(x.unfunded??0))))return false;
  if(!list(m.reviews,'date',x=>date(x.date)&&date(x.applied)&&x.date<=x.applied&&[x.limit,x.spent,x.future,x.reserve].every(money)&&
    ['deferred','accepted'].includes(x.status)&&(x.cushion===undefined||money(x.cushion))&&
+   (x.reserveDate===undefined||date(x.reserveDate)&&x.date<=x.reserveDate&&x.reserveDate<=x.applied)&&
+   (x.reserveCreated===undefined||money(x.reserveCreated))&&
    list(x.goals,'id',g=>key(g.id)&&money(g.amount))&&money(reviewTotal(x))))return false;
  const salaryIds=new Set(m.salaries.map(x=>x.id));
  const loanIds=new Set(m.loans.map(x=>x.id));
@@ -36,6 +49,7 @@ function valid(s){
    confirmed.add(tx.salaryId);
   }
   if(tx.loanId&&(!loanIds.has(tx.loanId)||(tx.oldReserve!==undefined&&!money(tx.oldReserve))))return false;
+  if(tx.reserveUsed!==undefined&&(tx.kind!=='expense'||!money(tx.reserveUsed)||tx.reserveUsed>tx.amount))return false;
  }
  return m.loans.every(loan=>{
   const entries=s.tx.filter(tx=>tx.loanId===loan.id);
@@ -58,11 +72,31 @@ function debts(s,t=F.day()){
   return [{...loan,received:received.date,amount:received.amount,repaid,remaining:Math.max(0,received.amount-repaid)}];
  });
 }
-function balancesHeld(s,t){
+function reserveBalance(s,t){
+ const m=data(s);
+ const deposits=m.reviews.filter(r=>r.status==='accepted'&&r.reserve).map(r=>({
+  date:r.reserveDate??r.applied,created:r.reserveCreated??0,delta:r.reserve
+ }));
+ const releases=(m.reserveReleases??[]).map(r=>({date:r.date,created:r.created,delta:-r.amount-(r.unfunded??0)}));
+ const expenses=s.tx.filter(tx=>tx.kind==='expense'&&tx.reserveUsed).map(tx=>({date:tx.date,created:tx.created,delta:-tx.reserveUsed}));
+ // A release can use earlier deposits. It cannot consume a later deposit after a historical correction.
+ return deposits.concat(releases,expenses).filter(r=>r.date<=t)
+  .sort((a,b)=>a.date.localeCompare(b.date)||a.created-b.created||b.delta-a.delta)
+  .reduce((balance,r)=>Math.max(0,balance+r.delta),0);
+}
+function reserveTime(s,created=Date.now()){
+ const m=data(s);
+ const times=m.reviews.map(r=>r.reserveCreated??0).concat(
+  (m.reserveReleases??[]).map(r=>r.created),s.tx.filter(x=>x.reserveUsed).map(x=>x.created));
+ return times.reduce((next,time)=>Math.max(next,time+1),created);
+}
+function longTermBalances(s,t){
  const accepted=data(s).reviews.filter(r=>r.status==='accepted'&&r.applied<=t);
- const reserve=F.sum(accepted.map(r=>r.reserve));
- const cushion=s.settings.safety+F.sum(accepted.map(r=>r.cushion??0));
- return {reserve,cushion,reserveTarget:data(s).reserveMin};
+ const baseCushion=s.settings.safety+F.sum(accepted.map(r=>r.cushion??0));
+ const cushionGoals=s.goals.filter(isCushionGoal);
+ const legacyCushion=F.sum(cushionGoals.map(g=>g.saved));
+ const legacyTarget=Math.max(0,...cushionGoals.map(g=>g.target));
+ return {baseCushion,legacyCushion,cushionTarget:data(s).cushionTarget??(legacyTarget||null)};
 }
 function paidByBill(s){
  return new Map(s.tx.filter(x=>x.billId&&x.kind==='expense').map(x=>[x.billId,x]));
@@ -89,17 +123,18 @@ function budgetRules(s,t){
 const budgetCost=tx=>tx.billId||tx.loanId?0:tx.amount;
 const legacyCost=(tx,bill,target)=>tx.loanId?Math.max(0,tx.amount-(tx.oldReserve||0)):F.budgetExpense(tx,bill,target);
 function core(s,t,goalCap,cost=budgetCost){
- const held=balancesHeld(s,t);
+ const {baseCushion,legacyCushion,cushionTarget}=longTermBalances(s,t);
  const rules=budgetRules(s,t);
  const loanBills=debts(s,t).filter(x=>x.remaining&&x.due).map(x=>({
   id:x.id,title:x.title,amount:x.remaining,due:x.due,reserved:0,paid:false,monthly:false,debt:true
  }));
  const configuredLimit=data(s).limit;
  const weeklyFromLimit=configuredLimit!==null&&money(configuredLimit*7)?configuredLimit*7:null;
- const settings={...s.settings,safety:held.reserve+held.cushion,weeklyLiving:s.settings.weeklyLiving??weeklyFromLimit};
+ const settings={...s.settings,safety:baseCushion,weeklyLiving:s.settings.weeklyLiving??weeklyFromLimit};
  const effective={...s,bills:s.bills.concat(loanBills),settings};
  const q=F.snapshot(effective,t,{fundingEnd:rules.fundingEnd,targetForBill:rules.target,budgetCost:cost,goalCap});
- return {...q,...held};
+ const cushion=baseCushion+legacyCushion;
+ return {...q,safety:cushion,cushion,cushionTarget,goalSaved:q.goalSaved-legacyCushion,reserveTarget:data(s).reserveMin};
 }
 
 function habits(s,t=F.day()){
@@ -218,7 +253,7 @@ function project(s,t,q,flow,limit,review,unallocatedLimit){
  const beforeSalary=nextSalary?rows.find((d,i)=>rows[i+1]?.date===nextSalary.date)?.balance??initial:null;
  return {rows,through:flow.through,daily,maximum,lockable,gap,firstGap,habitualGap,habitualFirstGap,
   minimumLoan:gap,returnDate,overdue:flow.overdue,undatedDebts:flow.undatedDebts,nextSalary,beforeSalary,
-  tomorrowBudget,expectedTomorrow:days[1].ordinary,reserveMissing:Math.max(0,q.reserveTarget-q.reserve),
+  tomorrowBudget,expectedTomorrow:days[1].ordinary,
   habitualToday:days[0].ordinary};
 }
 function classify(q,p,history){
@@ -264,11 +299,32 @@ function dashboard(s,t=F.day()){
  }
  const limit=fixed??unallocatedLimit;
  const forecast=project(s,t,q,flow,limit,review,unallocatedLimit);
- const goals=q.goalPlan>forecast.lockable?core(s,t,forecast.lockable):q;
- const next={...goals,date:t,limit,free:Math.max(0,flow.initial),daily:forecast.daily,maximum:forecast.maximum,
+ const free=Math.max(0,flow.initial), reserve=Math.min(free,reserveBalance(s,t));
+ const goalCap=Math.min(forecast.lockable,free-reserve);
+ const goals=q.goalPlan>goalCap?core(s,t,goalCap):q;
+ const next={...goals,date:t,limit,free,reserve,daily:forecast.daily,maximum:forecast.maximum,
   shortage:forecast.gap,savings:Math.max(0,limit-q.todayBudgetSpent),history,forecast};
  return {...next,state:classify(next,forecast,history),
   nextBill:q.bills[0]??null,loanChange:forecast.minimumLoan-(data(s).journal.filter(x=>x.date<t).at(-1)?.gap??forecast.minimumLoan)};
+}
+function releaseReserve(s,amount,day,id,created){
+ const m=data(s), releases=m.reserveReleases??[];
+ if(!date(day)||!key(id)||releases.some(x=>x.id===id)||!money(amount)||amount<=0){
+  throw Error('Укажите сумму в пределах доступного резерва.');
+ }
+ const current=dashboard(s,day).reserve;
+ if(amount>current)throw Error('Сумма превышает доступный оперативный резерв.');
+ const entry={id,date:day,created:reserveTime(s,created),amount,unfunded:reserveBalance(s,day)-current};
+ return {...s,manager:{...m,reserveReleases:releases.concat(entry)}};
+}
+function spendReserve(s,expense){
+ if(expense.kind!=='expense'||!date(expense.date)||!money(expense.amount)||!expense.amount)throw Error('Проверьте сумму и дату расхода.');
+ const prior=s.tx.find(x=>x.id===expense.id);
+ const without={...s,tx:s.tx.filter(x=>x.id!==expense.id)};
+ const same=prior?.reserveUsed===expense.amount&&prior.date===expense.date;
+ if(!same&&expense.amount>dashboard(historical(without,expense.date),expense.date).reserve)throw Error('Сумма превышает доступный оперативный резерв.');
+ const entry={...expense,created:prior?.date===expense.date?prior.created:reserveTime(without,expense.created),reserveUsed:expense.amount};
+ return {...s,tx:without.tx.concat(entry)};
 }
 function dayBasis(s,day,now){
  const record=data(s).journal.find(x=>x.date===day);
@@ -288,25 +344,31 @@ function summary(s,day,now=F.day(),current){
  const spent=planned.todayBudgetSpent;
  const savings=Math.max(0,limit-spent);
  const available=Math.min(savings,revisable.free);
- const headroom=Math.min(available,revisable.forecast.lockable);
+ const unassigned=Math.max(0,revisable.free-revisable.reserve);
+ const reserveAvailable=Math.min(available,unassigned);
+ const headroom=Math.min(reserveAvailable,revisable.forecast.lockable);
  const previouslyHeld=today.safety+today.goalSaved-revisable.safety-revisable.goalSaved;
- const lockable=Math.min(available,Math.max(headroom,previouslyHeld));
+ const lockable=Math.min(reserveAvailable,Math.max(headroom,previouslyHeld));
  const old=data(s).reviews.find(r=>r.date===day)??null;
  const oldTotal=reviewTotal(old);
- const reserve=Math.min(Math.floor(available*0.3),headroom,revisable.forecast.reserveMissing);
- const cushionTarget=data(s).cushionTarget;
+ const risk=revisable.state.id==='risk';
+ const reserveNeed=revisable.reserveTarget>0?Math.max(0,revisable.reserveTarget-revisable.reserve):risk?Infinity:0;
+ const reserveShare=risk?Math.floor(available*4/5):Math.floor(available*3/10);
+ const reserve=Math.min(reserveShare,reserveAvailable,reserveNeed);
+ const remainder=Math.min(headroom,unassigned-reserve);
+ const cushionTarget=revisable.cushionTarget;
  const cushionNeed=cushionTarget==null?Infinity:Math.max(0,cushionTarget-revisable.cushion);
- const cushion=Math.min(Math.floor(available*0.2),headroom-reserve,cushionNeed);
- let goalMoney=Math.min(headroom-reserve-cushion,Math.floor(available*(revisable.state.id==='wellbeing'?0.5:0.2)));
+ const cushion=Math.min(Math.floor(available/5),remainder,cushionNeed);
+ let goalMoney=Math.min(remainder-cushion,Math.floor(available*(revisable.state.id==='wellbeing'?0.5:0.2)));
  const goals=[];
- for(const goal of before.goals.slice().sort((a,b)=>a.priority-b.priority)){
+ for(const goal of personalGoals(before).sort((a,b)=>a.priority-b.priority)){
   const amount=Math.min(goalMoney,goal.target?Math.max(0,goal.target-goal.saved):Infinity);
   if(amount){goals.push({id:goal.id,amount});goalMoney-=amount;}
  }
  const future=available-reserve-cushion-F.sum(goals.map(g=>g.amount));
  const previousForecast=old?.loan??data(s).journal.find(x=>x.date===day)?.gap??today.forecast.minimumLoan;
  const requiresCorrection=old?.status==='accepted'&&(old.spent!==spent||old.limit!==limit||oldTotal>savings);
- return {date:day,limit,spent,totalSpent:planned.todaySpent,savings,overspend:Math.max(0,spent-limit),available,lockable,
+ return {date:day,limit,spent,totalSpent:planned.todaySpent,savings,overspend:Math.max(0,spent-limit),available,lockable,reserveAvailable,
   tomorrowBudget:today.forecast.tomorrowBudget,loan:today.forecast.minimumLoan,loanChange:today.forecast.minimumLoan-previousForecast,
   state:today.state,old,oldTotal,requiresCorrection,suggestion:{future,reserve,cushion,goals}};
 }
@@ -314,18 +376,39 @@ function setReview(s,day,allocation,now=F.day()){
  if(!date(day)||day>now)throw Error('Проверьте дату закрытия дня.');
  const report=summary(s,day,now);
  const before=release(s,day);
- const {future,reserve,cushion=0,goals}=allocation;
- if(!money(future)||!money(reserve)||!money(cushion)||!Array.isArray(goals)||new Set(goals.map(g=>g.id)).size!==goals.length||
-  goals.some(g=>!money(g.amount)||!before.goals.some(goal=>goal.id===g.id&&(!goal.target||goal.saved+g.amount<=goal.target)))){
+ if(!money(allocation.future)||!money(allocation.reserve)||!money(allocation.cushion??0)||!Array.isArray(allocation.goals)||
+  new Set(allocation.goals.map(g=>g.id)).size!==allocation.goals.length||allocation.goals.some(g=>!money(g.amount))){
+  throw Error('Проверьте суммы распределения.');
+ }
+ const choice=allocationView(s,allocation);
+ const {future,reserve,goals}=choice;
+ if(!money(choice.cushion)||goals.some(g=>!before.goals.some(goal=>goal.id===g.id&&(!goal.target||goal.saved+g.amount<=goal.target)))){
   throw Error('Проверьте суммы и доступные остатки целей.');
  }
- const entry={date:day,applied:now,status:'accepted',limit:report.limit,spent:report.spent,loan:report.loan,future,reserve,cushion,goals:goals.filter(g=>g.amount)};
- const amountByGoal=new Map(entry.goals.map(g=>[g.id,g.amount]));
  const old=report.old;
- if(old?.status==='accepted'&&!report.requiresCorrection&&old.future===future&&old.reserve===reserve&&(old.cushion??0)===cushion&&
-  old.goals.length===amountByGoal.size&&old.goals.every(g=>amountByGoal.get(g.id)===g.amount))return s;
- if(reviewTotal(entry)>report.available)throw Error('Распределение превышает доступную экономию.');
- if(heldTotal(entry)>report.lockable)throw Error('Эту сумму нужно сохранить для расходов по прогнозу. Уменьшите распределение в резерв, подушку и цели.');
+ const prior=old&&allocationView(s,old);
+ const amountByGoal=new Map(goals.filter(g=>g.amount).map(g=>[g.id,g.amount]));
+ if(old?.status==='accepted'&&!report.requiresCorrection&&prior.future===future&&prior.reserve===reserve&&prior.cushion===choice.cushion&&
+  prior.goals.length===amountByGoal.size&&prior.goals.every(g=>amountByGoal.get(g.id)===g.amount))return s;
+ if(reviewTotal(choice)>report.available)throw Error('Распределение превышает доступную экономию.');
+ if(reserve+savingsTotal(choice)>report.reserveAvailable)throw Error('Часть средств уже отмечена как оперативный резерв.');
+ if(savingsTotal(choice)>report.lockable)throw Error('Эту сумму нужно сохранить для расходов по прогнозу. Уменьшите распределение в подушку и цели.');
+ let cushion=choice.cushion;
+ // Keep prior cushion-goal credits on their original goal when an older review is edited.
+ for(const goal of before.goals.filter(isCushionGoal)){
+  const priorCredit=old?.goals.find(g=>g.id===goal.id)?.amount??0;
+  const amount=Math.min(cushion,priorCredit,goal.target?goal.target-goal.saved:Infinity);
+  if(amount){amountByGoal.set(goal.id,amount);cushion-=amount;}
+ }
+ const recordedGoals=[...amountByGoal].map(([id,amount])=>({id,amount}));
+ const entry={date:day,applied:now,status:'accepted',limit:report.limit,spent:report.spent,loan:report.loan,
+  future,reserve,cushion,goals:recordedGoals};
+ if(reserve){
+  const originalDate=old?.reserveDate??old?.applied;
+  const retainOriginal=old?.reserve>0&&originalDate<=now;
+  entry.reserveDate=retainOriginal?originalDate:now;
+  entry.reserveCreated=retainOriginal?old.reserveCreated??0:reserveTime(s);
+ }
  const nextGoals=before.goals.map(goal=>{
   const amount=amountByGoal.get(goal.id);
   return amount?{...goal,saved:goal.saved+amount,history:goal.history.concat({date:now,amount,reviewDate:day})}:goal;
@@ -347,7 +430,7 @@ function observe(s,q){
  const old=m.journal.find(x=>x.date===q.date);
  if(old?.safeLimit!==undefined)return s;
  if(!s.tx.length&&!s.settings.opening&&!s.bills.length&&!s.goals.length&&!m.salaries.length)return s;
- const entry={date:q.date,limit:old?.limit??q.limit,safeLimit:q.limit,reserve:q.safety,gap:q.forecast.minimumLoan,
+ const entry={date:q.date,limit:old?.limit??q.limit,safeLimit:q.limit,reserve:q.cushion+q.reserve,gap:q.forecast.minimumLoan,
   predicted:old?.predicted??q.forecast.expectedTomorrow};
  return {...s,manager:{...m,journal:m.journal.filter(x=>x.date!==q.date).concat(entry).sort((a,b)=>a.date.localeCompare(b.date))}};
 }
@@ -382,6 +465,7 @@ function analytics(s,t=F.day()){
   goalCount:s.goals.length};
 }
 
-const api={empty,data,valid,salaries,debts,dashboard,summary,setReview,deferReview,release,observe,analytics,habits,reviewTotal};
+const api={empty,data,valid,salaries,debts,dashboard,summary,setReview,deferReview,release,releaseReserve,spendReserve,
+ observe,analytics,habits,reviewTotal,allocationView,personalGoals};
 if(typeof module!=='undefined')module.exports=api;else root.BalansManager=api;
 })(globalThis);
