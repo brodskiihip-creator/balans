@@ -1,6 +1,6 @@
 importScripts('./finance.js','./manager.js');
 const PREFIX='balans-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v3.0';
+const CACHE=PREFIX+'v3.1';
 const FILES=['./','./index.html','./style.css','./finance.js','./manager.js','./manager-view.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
