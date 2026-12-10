@@ -81,7 +81,8 @@ function snapshot(s,t=day(),options={}){
  const laterLiving=Math.ceil((living.weekly??0)*(n-1)/7);
  const livingNeed=laterLiving+Math.max(0,livingPerDay-todayOrdinary);
  const afterReserves=balance-billReserve-goalSaved-safety;
- const surplus=Math.max(0,afterReserves-livingNeed);
+ const goalCap=options.goalCap??Infinity;
+ const surplus=Math.max(0,Math.min(goalCap,afterReserves-livingNeed));
  const requests=[...s.goals].sort((a,b)=>a.priority-b.priority).map(g=>{
   const net=sum(g.history.filter(h=>h.date>=w&&h.date<=t).map(h=>h.amount)),added=Math.max(0,net),remaining=g.target?Math.max(0,g.target-g.saved):Infinity;
   const mode=g.mode||'manual',span=g.deadline?Math.max(1,days(w,g.deadline)+1):7;
@@ -104,7 +105,7 @@ function snapshot(s,t=day(),options={}){
  const goalPlan=sum(goals.map(g=>g.allocation)),available=afterReserves-goalPlan;
  // Rebuild today's starting allowance without letting reduced goal allocations offset purchases.
  const beforeSpending=afterReserves+todayBudgetSpent;
- const beforeSurplus=Math.max(0,beforeSpending-laterLiving-livingPerDay);
+ const beforeSurplus=Math.max(0,Math.min(goalCap,beforeSpending-laterLiving-livingPerDay));
  const beforeGoalPlan=beforeSurplus===surplus?goalPlan:sum(fundGoals(requests,beforeSurplus,hasLivingEstimate,n,weekDays).map(g=>g.allocation));
  const allowance=Math.floor((beforeSpending-beforeGoalPlan)/n);
  const daily=Math.max(0,Math.min(available,allowance-todayBudgetSpent));

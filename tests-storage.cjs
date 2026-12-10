@@ -68,11 +68,21 @@ async function start(disk){
  });
  await test('При конфликте с основной базой локальная копия возвращается к подтверждённым данным',async()=>{
   const d={db:state('До изменений',12)},older=await start(d);
-  d.db=state('Новая запись',13);
+  d.db={...older.read(),tx:state('Новая запись').tx,_savedRevision:older.read()._savedRevision+1};
   older.run('s.settings.safety=500000;save();s.settings.safety=600000;save()');
   await older.run('queue');
   assert.equal(d.db.tx[0].title,'Новая запись');
   assert.deepEqual(JSON.parse(d.local),d.db);
   assert.match(older.status(),/в другом окне/);
+ });
+ await test('Дневной лимит сохраняется при первом открытии старой базы и переживает повторный запуск',async()=>{
+  const d={db:state('Старая база',12)},app=await start(d);
+  const fixed=app.read().manager.journal[0].safeLimit;
+  assert.ok(fixed>0);
+  app.run('s.settings.opening=200000;changed()');
+  await app.run('queue');
+  const reopened=await start(d);
+  assert.equal(reopened.read().manager.journal[0].safeLimit,fixed);
+  assert.equal(reopened.run('M.dashboard(s).limit'),fixed);
  });
  console.log('Всего '+n+' проверок хранилища пройдено (моделирование браузерных хранилищ).');})().catch(e=>{console.error(e);process.exitCode=1});

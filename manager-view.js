@@ -6,13 +6,18 @@ function moneyLine(label,amount){
 function signedMoney(n){return n>0?`+${rub(n)}`:rub(n);}
 function managerStatus(q){
  const {state,forecast}=q;
- const advice=forecast.gap
-  ?forecast.alternative.gap?'Проверьте сроки ближайших платежей и поступлений.':`В сценарии без займа повседневные расходы ограничены ${rub(forecast.alternative.cap)} в день.`
-  :state.id==='risk'?'Направляйте экономию в свободный резерв.':state.id==='wellbeing'?'Часть экономии можно направить на цели.':'Сохраняйте план расходов и распределяйте экономию после итогов дня.';
+ const advice=state.id==='risk'?'Оставьте экономию для ближайших расходов и обязательных платежей.':
+  state.id==='wellbeing'?'Часть экономии можно распределить между резервом, подушкой и целями.':'';
  return `<section class="card state ${state.color}"><div class="line"><h3>${esc(state.label)}</h3>${btn('tab','Прогноз','small','assistant')}</div>
- <p>${esc(state.reason)}</p><p>${esc(advice)}</p>
+ <p>${esc(state.reason)}</p>${advice?`<p>${esc(advice)}</p>`:''}
  ${forecast.nextSalary?moneyLine(`Остаток до зарплаты · ${date(forecast.nextSalary.date)}`,forecast.beforeSalary):'<small>Добавьте ближайшую зарплату в календаре, чтобы увидеть прогноз до неё.</small>'}
  ${q.nextBill?moneyLine(`${q.nextBill.title} · ${date(q.nextBill.due)}`,q.nextBill.amount):''}</section>`;
+}
+function dailyCards(q){
+ return `${metric('Безопасный дневной бюджет',q.limit,'Фиксируется на день')}
+ ${metric('Можно потратить сегодня',q.daily,'Остаток безопасного бюджета')}
+ ${metric('Максимально доступная сумма',q.maximum,'Разовый предел с учётом обязательств')}
+ ${metric('Привычный расход',q.forecast.habitualToday,q.history.preliminary?'Предварительная оценка':'По истории расходов')}`;
 }
 function pendingReviewDates(q){
  const m=M.data(s);
@@ -34,31 +39,31 @@ function reviewCard(q){
  const goals=F.sum(amounts.goals.map(x=>x.amount));
  const apply=(!accepted||r.requiresCorrection)&&btn('reviewAccept','Принять рекомендацию','primary small',day);
  return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3><span class="state-text ${r.state.color}">${esc(r.state.label)}</span></div>
- ${moneyLine('Дневной бюджет',r.limit)}${moneyLine('Фактические расходы',r.totalSpent)}
+ ${moneyLine('Безопасный дневной бюджет',r.limit)}${moneyLine('Фактические расходы',r.totalSpent)}
  ${r.totalSpent===r.spent?'':moneyLine('Из дневного лимита',r.spent)}
  ${moneyLine(r.overspend?'Перерасход':'Экономия',r.overspend||r.savings)}
+ ${r.available<r.savings?moneyLine('Доступно для распределения',r.available):''}
  ${moneyLine('Прогноз на завтра',r.tomorrowBudget)}${moneyLine(accepted?'Изменение займа после подтверждения':'Изменение оценки займа за день',r.loanChange)}
  ${r.requiresCorrection?'<p class="warn">Операции или бюджет изменились. Можно скорректировать уже учтённое распределение.</p>':''}
  <h4>${accepted&&!r.requiresCorrection?'Подтверждённое распределение':'Рекомендуемое распределение'}</h4>
- ${moneyLine('На будущие расходы',amounts.future)}${moneyLine('В свободный резерв',amounts.reserve)}${moneyLine('На цели',goals)}
+ ${moneyLine(r.state.id==='risk'?'Оставить для покрытия нехватки':'На будущие расходы',amounts.future)}
+ ${moneyLine('В оперативный резерв',amounts.reserve)}${moneyLine('В финансовую подушку',amounts.cushion??0)}${moneyLine('На цели',goals)}
  <div class="row">${apply||''}${btn('reviewEdit','Изменить распределение','small',day)}
  ${accepted?btn('reviewUndo','Отменить распределение','small',day):btn('reviewDefer','Отложить решение','small',day)}</div>
  ${prior&&day!==prior?btn('reviewEdit',`Подвести итоги за ${date(prior)}`,'small',prior):''}</section>`;
 }
 function projectionCard(q){
  const p=q.forecast;
- const alternative=p.alternative?.gap
-  ?`Даже при нулевых повседневных расходах и паузе в накоплениях не хватает ${rub(p.alternative.gap)} к периоду с ${date(p.alternative.date)}. Проверьте возможность переноса платежей или более раннего поступления денег.`
-  :`При паузе в запланированных пополнениях целей и расходах до ${rub(p.alternative?.cap??0)} в день прогноз обходится без займа.`;
- return `<section class="card"><div class="line"><h3>Прогноз баланса на 30 дней</h3><small>${q.history.preliminary?'Предварительный':'По истории расходов'}</small></div>
- ${p.gap?`<p class="warn">Первый кассовый разрыв · ${date(p.firstGap)}</p>${moneyLine('Максимальная нехватка',p.gap)}
- ${moneyLine('Минимально необходимый заём по прогнозу',p.minimumLoan)}${moneyLine('Оценка займа с запасом',p.recommended)}
- <p>Ориентир возврата ${p.returnDate?`· ${date(p.returnDate)}`:'пока за пределами прогноза'}</p><p>${esc(alternative)}</p>`:'<p>По внесённым датам кассового разрыва не ожидается.</p>'}
+ return `<section class="card"><div class="line"><h3>Прогноз баланса на 30 дней</h3><small>До ${date(p.through)}</small></div>
+ ${p.gap?`<p class="warn">Нехватка по обязательствам с ${date(p.firstGap)}, даже если повседневные расходы составят 0 ₽.</p>
+ ${moneyLine('Минимально необходимая сумма для покрытия',p.minimumLoan)}
+ <p>Ориентир возврата ${p.returnDate?`· ${date(p.returnDate)}`:'пока за пределами прогноза'}</p>`:'<p>При безопасном бюджете кассового разрыва не ожидается.</p>'}
+ ${p.habitualGap>p.gap?`<p class="warn">При привычных тратах нехватка достигает ${rub(p.habitualGap)}. Первый разрыв в этом сценарии — ${date(p.habitualFirstGap)}.</p>`:''}
  ${p.overdue.length?`<p class="warn">Уточните даты неполученных зарплат · ${p.overdue.map(x=>esc(x.title)).join(', ')}.</p>`:''}
  ${p.undatedDebts.length?`<p class="warn">Без даты возврата ${rub(F.sum(p.undatedDebts.map(x=>x.remaining)))} долга. Добавьте сроки, чтобы учесть их в прогнозе.</p>`:''}
- <details><summary>Остаток по дням</summary><div class="forecast-list">
- ${p.rows.map(x=>`<div class="listitem line"><div><b>${date(x.date)}</b><br><small>${x.income?`Поступления ${rub(x.income)} · `:''}Расходы ${rub(x.mandatory+x.spending)}${x.goals?` · Цели ${rub(x.goals)}`:''}</small></div><b class="${x.balance<0?'negative':''}">${rub(x.balance)}</b></div>`).join('')}</div></details>
- <small>Плановые поступления и платежи учитываются на конец указанного дня. Заём учитывается в остатке после записи о получении.</small></section>`;
+ <details><summary>Остаток по дням при безопасном бюджете</summary><div class="forecast-list">
+ ${p.rows.map(x=>`<div class="listitem line"><div><b>${date(x.date)}</b><br><small>${x.income?`Поступления ${rub(x.income)} · `:''}Расходы ${rub(x.mandatory+x.spending)}</small></div><b class="${x.balance<0?'negative':''}">${rub(x.balance)}</b></div>`).join('')}</div></details>
+ <small>Поступления и платежи учитываются на конец указанного дня. Прогноз защищает уже отложенные суммы.</small></section>`;
 }
 function salaryCard(q){
  const confirmed=new Map(s.tx.filter(x=>x.salaryId).map(x=>[x.salaryId,x]));
@@ -97,7 +102,8 @@ function insights(q){
  ${moneyLine('Повседневные траты в среднем за неделю',a.habits.averageWeekly)}${moneyLine('Прогноз на следующую неделю',a.habits.weekly)}${a.habits.preliminary?'<small>Прогноз предварительный. Уточняется по истории завершённых дней.</small>':''}
  <details><summary>Расходы по категориям</summary>${a.habits.categories.map(x=>moneyLine(x.category,x.amount)).join('')||'<small>Данных пока мало.</small>'}</details>
  <p>Регулярные платежи — ${a.recurring}. Нетипичные операции — ${a.unusual}. Выполнено ${a.completedGoals} из ${a.goalCount} целей.</p></section>
- <section class="card"><h3>Резерв и цели</h3>${moneyLine('Защищённый резерв сейчас',q.safety)}${moneyLine('Направлено на цели из экономии',a.funded)}
+ <section class="card"><h3>Резерв и цели</h3>${moneyLine('Оперативный резерв',q.reserve)}${moneyLine('Цель оперативного резерва',q.reserveTarget)}
+ ${moneyLine('Финансовая подушка',q.cushion)}${moneyLine('Направлено на цели из экономии',a.funded)}
  ${moneyLine('Расчётная нехватка сейчас',q.forecast.gap)}<p>Изменение оценки займа за день ${signedMoney(q.loanChange)}</p>
  <details><summary>История резерва и кассового разрыва</summary>
  ${a.trend.slice().reverse().map(x=>`<div class="listitem"><b>${date(x.date)}</b><p>Резерв ${rub(x.reserve)} · Нехватка ${rub(x.gap)}</p></div>`).join('')||'<small>История появится после завершённых дней.</small>'}</details></section>
@@ -110,11 +116,12 @@ function insights(q){
 
 function updateManager(patch){s={...s,manager:{...M.data(s),...patch}};}
 function optionalAmount(fields,key){return fields[key].trim()===''?null:nonnegative(fields[key]);}
-function managerSettings(){
+function managerSettings(q){
  const m=M.data(s);
- return inp('dailyLimit','План расходов на день, ₽ (необязательно)',m.limit===null?'':val(m.limit),'number','min="0" step="0.01" inputmode="decimal"')+
-  amt('reserveMin','Желаемый свободный резерв, ₽',m.reserveMin)+
-  '<small>Без заданного дневного плана лимит определяется по свободным деньгам, обязательствам и ближайшей зарплате.</small>';
+ return inp('dailyLimit','Оценка привычных трат в день, ₽ (необязательно)',m.limit===null?'':val(m.limit),'number','min="0" step="0.01" inputmode="decimal"')+
+  `<small>Оперативный резерв сейчас ${rub(q.reserve)}. Финансовая подушка сейчас ${rub(q.cushion)}.</small>`+
+  amt('reserveMin','Цель оперативного резерва, ₽',m.reserveMin)+
+  inp('cushionTarget','Цель финансовой подушки, ₽ (необязательно)',m.cushionTarget==null?'':val(m.cushionTarget),'number','min="0" step="0.01" inputmode="decimal"');
 }
 function planSalary(old){
  form(old?'Изменить план зарплаты':'Запланировать зарплату',
@@ -166,10 +173,12 @@ function editReview(day){
  const initial=r.old?.status==='accepted'&&!r.requiresCorrection?r.old:r.suggestion;
  const goals=M.release(s,day).goals;
  const fields=goals.map((goal,i)=>amt(`goal${i}`,`Цель · ${goal.title}`,initial.goals.find(x=>x.id===goal.id)?.amount??0)).join('');
- form(`Распределение · ${date(day)}`,`<p>Для распределения доступно ${rub(r.available)}.</p>`+
-  amt('future','На будущие расходы, ₽',initial.future)+amt('reserve','В свободный резерв, ₽',initial.reserve)+fields+
+ form(`Распределение · ${date(day)}`,`<p>Доступно для распределения ${rub(r.available)}. В резерв, подушку и цели можно отложить до ${rub(r.lockable)}.</p>`+
+  amt('future','Оставить на будущие расходы, ₽',initial.future)+amt('reserve','В оперативный резерв, ₽',initial.reserve)+
+  amt('cushion','В финансовую подушку, ₽',initial.cushion??0)+fields+
   '<small>Сохранение подтверждает выбранное распределение в учёте. Переводы в банке выполняются вручную.</small>',v=>{
-   s=M.setReview(s,day,{future:nonnegative(v.future),reserve:nonnegative(v.reserve),goals:goals.map((goal,i)=>({id:goal.id,amount:nonnegative(v[`goal${i}`])}))});
+   s=M.setReview(s,day,{future:nonnegative(v.future),reserve:nonnegative(v.reserve),cushion:nonnegative(v.cushion),
+    goals:goals.map((goal,i)=>({id:goal.id,amount:nonnegative(v[`goal${i}`])}))});
   });
 }
 function manageAction(action,key){
