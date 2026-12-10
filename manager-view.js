@@ -6,12 +6,17 @@ function moneyLine(label,amount){
 function signedMoney(n){return n>0?`+${rub(n)}`:rub(n);}
 function managerStatus(q){
  const {state,forecast}=q;
- const advice=state.id==='risk'?'Оставьте экономию для ближайших расходов и обязательных платежей.':
+ const advice=state.id==='risk'?'Оперативный резерв остаётся доступен для ближайших расходов и платежей.':
   state.id==='wellbeing'?'Часть экономии можно распределить между резервом, подушкой и целями.':'';
  return `<section class="card state ${state.color}"><div class="line"><h3>${esc(state.label)}</h3>${btn('tab','Прогноз','small','assistant')}</div>
  <p>${esc(state.reason)}</p>${advice?`<p>${esc(advice)}</p>`:''}
  ${forecast.nextSalary?moneyLine(`Остаток до зарплаты · ${date(forecast.nextSalary.date)}`,forecast.beforeSalary):'<small>Добавьте ближайшую зарплату в календаре, чтобы увидеть прогноз до неё.</small>'}
  ${q.nextBill?moneyLine(`${q.nextBill.title} · ${date(q.nextBill.due)}`,q.nextBill.amount):''}</section>`;
+}
+function operatingReserveCard(q){
+ return `<div class="card"><small>Оперативный резерв</small><b class="metric">${rub(q.reserve)}</b>
+ <small>${q.reserveTarget?`Цель ${rub(q.reserveTarget)} · `:''}В составе свободных денег</small>
+ ${q.reserve?`<div class="row">${btn('reserveUse','Использовать')}${btn('reserveRelease','Высвободить')}</div>`:''}</div>`;
 }
 function dailyCards(q){
  return `${metric('Безопасный дневной бюджет',q.limit,'Фиксируется на день')}
@@ -35,7 +40,7 @@ function reviewCard(q){
  if(r.old?.status==='deferred'&&day===q.date){
   return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3>${btn('reviewEdit','Продолжить','small',day)}</div><small>Решение отложено</small></section>`;
  }
- const amounts=accepted&&!r.requiresCorrection?r.old:r.suggestion;
+ const amounts=accepted&&!r.requiresCorrection?M.allocationView(s,r.old):r.suggestion;
  const goals=F.sum(amounts.goals.map(x=>x.amount));
  const apply=(!accepted||r.requiresCorrection)&&btn('reviewAccept','Принять рекомендацию','primary small',day);
  return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3><span class="state-text ${r.state.color}">${esc(r.state.label)}</span></div>
@@ -46,7 +51,7 @@ function reviewCard(q){
  ${moneyLine('Прогноз на завтра',r.tomorrowBudget)}${moneyLine(accepted?'Изменение займа после подтверждения':'Изменение оценки займа за день',r.loanChange)}
  ${r.requiresCorrection?'<p class="warn">Операции или бюджет изменились. Можно скорректировать уже учтённое распределение.</p>':''}
  <h4>${accepted&&!r.requiresCorrection?'Подтверждённое распределение':'Рекомендуемое распределение'}</h4>
- ${moneyLine(r.state.id==='risk'?'Оставить для покрытия нехватки':'На будущие расходы',amounts.future)}
+ ${moneyLine('На будущие расходы',amounts.future)}
  ${moneyLine('В оперативный резерв',amounts.reserve)}${moneyLine('В финансовую подушку',amounts.cushion??0)}${moneyLine('На цели',goals)}
  <div class="row">${apply||''}${btn('reviewEdit','Изменить распределение','small',day)}
  ${accepted?btn('reviewUndo','Отменить распределение','small',day):btn('reviewDefer','Отложить решение','small',day)}</div>
@@ -170,10 +175,10 @@ function changeLoanDate(loan){
 }
 function editReview(day){
  const r=M.summary(s,day);
- const initial=r.old?.status==='accepted'&&!r.requiresCorrection?r.old:r.suggestion;
- const goals=M.release(s,day).goals;
- const fields=goals.map((goal,i)=>amt(`goal${i}`,`Цель · ${goal.title}`,initial.goals.find(x=>x.id===goal.id)?.amount??0)).join('');
- form(`Распределение · ${date(day)}`,`<p>Доступно для распределения ${rub(r.available)}. В резерв, подушку и цели можно отложить до ${rub(r.lockable)}.</p>`+
+ const initial=r.old?.status==='accepted'&&!r.requiresCorrection?M.allocationView(s,r.old):r.suggestion;
+ const goals=M.personalGoals(M.release(s,day));
+ const fields=goals.map((goal,i)=>amt(`goal${i}`,`Цель · ${goal.title}, ₽`,initial.goals.find(x=>x.id===goal.id)?.amount??0)).join('');
+ form(`Распределение · ${date(day)}`,`<p>Доступно для распределения ${rub(r.available)}. В подушку и цели можно отложить до ${rub(r.lockable)}.</p>`+
   amt('future','Оставить на будущие расходы, ₽',initial.future)+amt('reserve','В оперативный резерв, ₽',initial.reserve)+
   amt('cushion','В финансовую подушку, ₽',initial.cushion??0)+fields+
   '<small>Сохранение подтверждает выбранное распределение в учёте. Переводы в банке выполняются вручную.</small>',v=>{
@@ -182,12 +187,19 @@ function editReview(day){
   });
 }
 function manageAction(action,key){
- if(!/^(salary|loan|review)/.test(action))return false;
+ if(!/^(salary|loan|review)/.test(action)&&action!=='reserveUse'&&action!=='reserveRelease')return false;
  const m=M.data(s);
  const loan=M.debts(s).find(x=>x.id===key);
  const salary=m.salaries.find(x=>x.id===key);
  try{
   switch(action){
+   case 'reserveUse': txForm(null,'expense',true);break;
+   case 'reserveRelease':
+    form('Высвободить оперативный резерв',amt('amount','Сумма, ₽',M.dashboard(s).reserve)+
+     '<small>Сумма перестанет учитываться в оперативном резерве. Общий и свободный остатки сохранятся.</small>',v=>{
+      s=M.releaseReserve(s,positive(v.amount),today(),id());
+     });
+    break;
    case 'salaryAdd': planSalary(null); break;
    case 'salaryEdit': if(salary)planSalary(salary); break;
    case 'salaryReceive': if(salary)postSalary(salary); break;

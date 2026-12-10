@@ -49,7 +49,7 @@ test('Фактические траты меняют остаток и завт�
  assert.equal(q(s).daily,26904);assert.equal(q(s).limit,91904);
  assert.equal(q(s).forecast.tomorrowBudget,93250);assert.equal(q(s).forecast.habitualToday,100000);
  assert.equal(review(s).savings,26904);assert.equal(review(s).totalSpent,65000);
- assert.deepEqual(review(s).suggestion,{future:26904,reserve:0,cushion:0,goals:[]});
+ assert.deepEqual(review(s).suggestion,{future:5381,reserve:21523,cushion:0,goals:[]});
 });
 test('Лимит сохраняется при изменении зарплаты, даты платежа и записи расходов задним числом',()=>{
  let s=fixture();
@@ -64,11 +64,11 @@ test('Лимит сохраняется при изменении зарплат
  assert.notEqual(M.dashboard(s,tomorrow).limit,91904);
  assert.equal(lock(s),s);
 });
-test('Нулевой расход сохраняет всю экономию для потенциального разрыва без блокировки резерва',()=>{
+test('Нулевой расход оставляет всю экономию ликвидной и пополняет оперативный резерв при риске',()=>{
  const s=lock(fixture()), r=review(s);
- assert.equal(r.savings,91904);assert.equal(r.suggestion.future,91904);
+ assert.equal(r.savings,91904);assert.equal(r.suggestion.future,18381);assert.equal(r.suggestion.reserve,73523);
  const settled=M.setReview(s,today,r.suggestion,today);
- assert.equal(q(settled).reserve,q(s).reserve);assert.equal(q(settled).balance,q(s).balance);
+ assert.equal(q(settled).reserve,73523);assert.equal(q(settled).balance,q(s).balance);assert.equal(q(settled).free,q(s).free);
  assert.equal(q(settled).forecast.habitualGap,70000);assert.equal(q(settled).forecast.gap,0);
  assert.equal(q(settled).daily,0);
 });
@@ -112,13 +112,70 @@ test('Резерв, подушка и цели доступны для расп�
  const undone=M.release(updated,today);
  assert.equal(q(undone).cushion,0);assert.equal(q(undone).reserve,0);assert.equal(undone.goals[0].saved,0);
 });
-test('При риске распределение в цели, подушку и резерв отклоняется без изменений',()=>{
+test('При риске распределение в цели и подушку отклоняется, оперативный резерв доступен',()=>{
  const s=lock(fixture());s.goals=plentiful().goals;
  const before=JSON.stringify(s);
- for(const allocation of [{reserve:100},{cushion:100},{goals:[{id:'goal',amount:100}]}]){
+ for(const allocation of [{cushion:100},{goals:[{id:'goal',amount:100}]}]){
   assert.throws(()=>M.setReview(s,today,{future:0,reserve:0,cushion:0,goals:[],...allocation},today),/сохранить для расходов/);
  }
  assert.equal(JSON.stringify(s),before);assert.equal(q(s).goalPlan,0);
+ const kept=M.setReview(s,today,{future:0,reserve:100,cushion:0,goals:[]},today);
+ assert.equal(q(kept).reserve,100);assert.equal(q(kept).free,q(s).free);
+});
+test('Пополнение оперативного резерва разрешено даже при неизбежном разрыве и не увеличивает заём',()=>{
+ const s=lock(fixture());s.bills[0].amount=7000000;
+ const initial=q(s), proposed=review(s).suggestion;
+ assert.equal(initial.forecast.minimumLoan,570000);assert.equal(proposed.reserve,73523);
+ const updated=M.setReview(s,today,proposed,today);
+ assert.equal(q(updated).reserve,73523);assert.equal(q(updated).forecast.minimumLoan,initial.forecast.minimumLoan);
+ assert.equal(q(updated).free,initial.free);assert.equal(q(updated).balance,initial.balance);assert.deepEqual(updated.tx,s.tx);
+});
+test('При риске резерв округляется до копейки, достижение цели перенаправляет остаток на расходы',()=>{
+ const s=lock(fixture()), previous=F.add(today,-1);
+ s.manager.reviews.push({date:previous,applied:previous,status:'accepted',limit:100000,spent:0,future:0,reserve:90000,goals:[]});
+ s.tx.push(tx('spend','expense',18162));
+ assert.equal(review(s).savings,73742);
+ assert.deepEqual(review(s).suggestion,{future:14749,reserve:58993,cushion:0,goals:[]});
+ const expected=M.setReview(s,today,review(s).suggestion,today);
+ assert.equal(q(expected).reserve,148993);
+ s.manager.reserveMin=92000;
+ assert.deepEqual(review(s).suggestion,{future:71742,reserve:2000,cushion:0,goals:[]});
+ s.manager.reserveMin=90000;
+ assert.deepEqual(review(s).suggestion,{future:73742,reserve:0,cushion:0,goals:[]});
+ s.manager.reserveMin=0;
+ assert.equal(review(s).suggestion.reserve,58993);
+});
+test('Частичное и полное высвобождение резерва меняют только его распределение',()=>{
+ const s=lock(fixture()), reserved=M.setReview(s,today,{future:0,reserve:10000,goals:[]},today);
+ const part=M.releaseReserve(reserved,3500,today,'a',1);
+ const full=M.releaseReserve(part,6500,today,'b',2);
+ assert.equal(q(part).reserve,6500);assert.equal(q(full).reserve,0);
+ for(const updated of [part,full]){
+  assert.equal(q(updated).balance,q(s).balance);assert.equal(q(updated).free,q(s).free);
+  assert.equal(q(updated).forecast.minimumLoan,q(s).forecast.minimumLoan);assert.deepEqual(updated.tx,s.tx);assert.ok(M.valid(updated));
+ }
+ assert.throws(()=>M.releaseReserve(full,1,today,'c'),/превышает/);
+ const fresh=M.setReview(M.release(full,today),today,{future:0,reserve:2000,goals:[]},today);
+ assert.equal(q(fresh).reserve,2000);
+});
+test('Расход из оперативного резерва записывается один раз, правка и удаление возвращают разницу',()=>{
+ const s=lock(fixture()), reserved=M.setReview(s,today,{future:0,reserve:10000,goals:[]},today);
+ const expense=tx('use','expense',4000);
+ const used=M.spendReserve(reserved,expense);
+ assert.equal(q(used).reserve,6000);assert.equal(q(used).balance,q(s).balance-4000);
+ assert.equal(q(used).todaySpent,4000);assert.equal(used.tx.length,1);
+ const edited=M.spendReserve(used,{...expense,amount:2500});
+ assert.equal(q(edited).reserve,7500);assert.equal(q(edited).balance,q(s).balance-2500);assert.equal(edited.tx.length,1);
+ assert.equal(q({...edited,tx:[]}).reserve,10000);
+ assert.throws(()=>M.spendReserve(edited,{...expense,id:'extra',amount:7501}),/превышает/);
+ assert.ok(M.valid(edited));
+});
+test('При дефиците наличных высвобождается только покрытая деньгами часть резерва',()=>{
+ const s=lock(fixture()), reserved=M.setReview(s,today,{future:0,reserve:10000,goals:[]},today);
+ reserved.settings.opening=75000;
+ assert.equal(q(reserved).reserve,5000);
+ const updated=M.releaseReserve(reserved,2000,today,'partial');
+ assert.equal(q(updated).reserve,3000);assert.equal(q(updated).balance,75000);assert.ok(M.valid(updated));
 });
 test('Остаток прежнего лимита не становится доступными деньгами при резком ухудшении прогноза',()=>{
  const s=lock(fixture());
@@ -165,7 +222,7 @@ test('Поздний расход помечает распределение н
  assert.ok(review(saved).requiresCorrection);assert.equal(review(saved).savings,16904);
  const proposal=review(saved).suggestion;
  saved=M.setReview(saved,today,proposal,today);
- assert.equal(saved.manager.reviews[0].future,16904);assert.equal(saved.manager.reviews.length,1);
+ assert.equal(saved.manager.reviews[0].future,3381);assert.equal(saved.manager.reviews.length,1);
  assert.equal(M.setReview(saved,today,proposal,today),saved);
  saved=M.release(saved,today);assert.equal(q(saved).reserve,0);assert.equal(q(saved).daily,16904);
 });
@@ -191,6 +248,24 @@ test('Старое распределение и накопления досту
  assert.ok(M.valid(s));const updated=lock(s);
  assert.deepEqual(updated.manager.reviews,s.manager.reviews);assert.deepEqual(updated.goals,s.goals);
  assert.equal(q(updated).reserve,10000);assert.equal(M.summary(updated,yesterday,today).limit,100000);
+});
+test('Старая цель-подушка включена в одну строку распределения без двойной защиты и остаётся в истории',()=>{
+ const s=lock(plentiful());
+ const pillow={...s.goals[0],id:'pillow',title:' Финансовая   подушка ',saved:30000,
+  history:[{date:today,amount:30000,reviewDate:today}]};
+ s.settings.safety=10000;
+ s.goals.push(pillow);
+ const r={date:today,applied:today,status:'accepted',limit:q(s).limit,spent:0,future:5000,reserve:10000,cushion:20000,
+  goals:[{id:'pillow',amount:30000}]};
+ s.manager.reviews.push(r);
+ assert.deepEqual(M.allocationView(s,r),{future:5000,reserve:10000,cushion:50000,goals:[]});
+ assert.deepEqual(M.personalGoals(s).map(goal=>goal.id),['goal']);
+ assert.equal(q(s).cushion,60000);assert.equal(q(s).goalSaved,0);
+ assert.equal(q(s).free,q(s).balance-60000);
+ assert.equal(M.setReview(s,today,M.allocationView(s,r),today),s);
+ const revised=M.setReview(s,today,{...M.allocationView(s,r),future:10000},today);
+ assert.deepEqual(revised.goals.find(g=>g.id==='pillow').history,pillow.history);
+ assert.equal(q(revised).cushion,60000);assert.ok(M.valid(JSON.parse(JSON.stringify(revised))));
 });
 test('Резерв обязательного платежа освобождается один раз, оплата не уменьшает дневной лимит повторно',()=>{
  const s=F.empty();s.settings.opening=1000000;s.settings.safety=50000;
