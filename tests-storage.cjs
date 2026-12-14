@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'), vm=require('node:vm'), fs=require('node:fs'), F=require('./finance.js'), M=require('./manager.js');
-const script=['manager-view.js','app.js'].map(file=>fs.readFileSync(__dirname+'/'+file,'utf8')).join('\n'),key='balans-phone-v2';
+const script=['manager-view.js','views.js','app.js'].map(file=>fs.readFileSync(__dirname+'/'+file,'utf8')).join('\n'),key='balans-phone-v2';
 const clone=x=>x==null?x:JSON.parse(JSON.stringify(x));
 function state(title,revision){let s=F.empty();s.tx=[{id:'a',kind:'income',amount:6000000,title,category:'Доход',note:'',date:F.day(),created:Date.now()}];if(revision!==undefined)s._savedRevision=revision;return s;}
 async function start(disk){

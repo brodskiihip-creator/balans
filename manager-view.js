@@ -4,58 +4,11 @@ function moneyLine(label,amount){
  return `<div class="listitem line"><small>${esc(label)}</small><b>${rub(amount)}</b></div>`;
 }
 function signedMoney(n){return n>0?`+${rub(n)}`:rub(n);}
-function managerStatus(q){
- const {state,forecast}=q;
- const advice=state.id==='risk'?'Оперативный резерв остаётся доступен для ближайших расходов и платежей.':
-  state.id==='wellbeing'?'Часть экономии можно распределить между резервом, подушкой и целями.':'';
- return `<section class="card state ${state.color}"><div class="line"><h3>${esc(state.label)}</h3>${btn('tab','Прогноз','small','assistant')}</div>
- <p>${esc(state.reason)}</p>${advice?`<p>${esc(advice)}</p>`:''}
- ${forecast.nextSalary?moneyLine(`Остаток до зарплаты · ${date(forecast.nextSalary.date)}`,forecast.beforeSalary):'<small>Добавьте ближайшую зарплату в календаре, чтобы увидеть прогноз до неё.</small>'}
- ${q.nextBill?moneyLine(`${q.nextBill.title} · ${date(q.nextBill.due)}`,q.nextBill.amount):''}</section>`;
-}
-function operatingReserveCard(q){
- return `<div class="card"><small>Оперативный резерв</small><b class="metric">${rub(q.reserve)}</b>
- <small>${q.reserveTarget?`Цель ${rub(q.reserveTarget)} · `:''}В составе свободных денег</small>
- ${q.reserve?`<div class="row">${btn('reserveUse','Использовать')}${btn('reserveRelease','Высвободить')}</div>`:''}</div>`;
-}
-function dailyCards(q){
- return `${metric('Безопасный дневной бюджет',q.limit,'Фиксируется на день')}
- ${metric('Можно потратить сегодня',q.daily,'Остаток безопасного бюджета')}
- ${metric('Максимально доступная сумма',q.maximum,'Разовый предел с учётом обязательств')}
- ${metric('Привычный расход',q.forecast.habitualToday,q.history.preliminary?'Предварительная оценка':'По истории расходов')}`;
-}
 function pendingReviewDates(q){
  const m=M.data(s);
  const accepted=new Set(m.reviews.filter(x=>x.status==='accepted').map(x=>x.date));
  return [...new Set(m.journal.map(x=>x.date).concat(m.reviews.map(x=>x.date)))]
   .filter(day=>day<q.date&&!accepted.has(day)).sort().reverse();
-}
-function reviewCard(q){
- const prior=pendingReviewDates(q)[0];
- const current=M.data(s).reviews.some(x=>x.date===q.date);
- const day=new Date().getHours()>=20||current?q.date:prior;
- if(!day)return '';
- const r=M.summary(s,day,q.date,q);
- const accepted=r.old?.status==='accepted';
- if(r.old?.status==='deferred'&&day===q.date){
-  return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3>${btn('reviewEdit','Продолжить','small',day)}</div><small>Решение отложено</small></section>`;
- }
- const amounts=accepted&&!r.requiresCorrection?M.allocationView(s,r.old):r.suggestion;
- const goals=F.sum(amounts.goals.map(x=>x.amount));
- const apply=(!accepted||r.requiresCorrection)&&btn('reviewAccept','Принять рекомендацию','primary small',day);
- return `<section class="card"><div class="line"><h3>Итоги дня · ${date(day)}</h3><span class="state-text ${r.state.color}">${esc(r.state.label)}</span></div>
- ${moneyLine('Безопасный дневной бюджет',r.limit)}${moneyLine('Фактические расходы',r.totalSpent)}
- ${r.totalSpent===r.spent?'':moneyLine('Из дневного лимита',r.spent)}
- ${moneyLine(r.overspend?'Перерасход':'Экономия',r.overspend||r.savings)}
- ${r.available<r.savings?moneyLine('Доступно для распределения',r.available):''}
- ${moneyLine('Прогноз на завтра',r.tomorrowBudget)}${moneyLine(accepted?'Изменение займа после подтверждения':'Изменение оценки займа за день',r.loanChange)}
- ${r.requiresCorrection?'<p class="warn">Операции или бюджет изменились. Можно скорректировать уже учтённое распределение.</p>':''}
- <h4>${accepted&&!r.requiresCorrection?'Подтверждённое распределение':'Рекомендуемое распределение'}</h4>
- ${moneyLine('На будущие расходы',amounts.future)}
- ${moneyLine('В оперативный резерв',amounts.reserve)}${moneyLine('В финансовую подушку',amounts.cushion??0)}${moneyLine('На цели',goals)}
- <div class="row">${apply||''}${btn('reviewEdit','Изменить распределение','small',day)}
- ${accepted?btn('reviewUndo','Отменить распределение','small',day):btn('reviewDefer','Отложить решение','small',day)}</div>
- ${prior&&day!==prior?btn('reviewEdit',`Подвести итоги за ${date(prior)}`,'small',prior):''}</section>`;
 }
 function projectionCard(q){
  const p=q.forecast;
@@ -100,7 +53,6 @@ function insights(q){
  const period=(name,x)=>`<section class="card"><h3>${name}</h3>${moneyLine('Экономия',x.savings)}
  ${moneyLine('Средний дневной бюджет',x.avgLimit)}${moneyLine('Средние фактические расходы',x.avgSpent)}
  <p>${x.withoutOverspend} из ${x.days} учтённых дней без перерасхода. Дней с экономией — ${x.savedDays}, с перерасходом — ${x.overspent}.</p></section>`;
- const history=M.data(s).reviews.filter(x=>x.status==='accepted').slice().reverse();
  return `<h2>Аналитика</h2>${period('За неделю',a.week)}${period('За месяц',a.month)}
  <section class="card"><h3>Привычки и прогноз на следующую неделю</h3>
  ${moneyLine('Повседневные траты в среднем за день',a.habits.daily)}${moneyLine('В будни',a.habits.weekday)}${moneyLine('В выходные',a.habits.weekend)}
@@ -113,10 +65,14 @@ function insights(q){
  <details><summary>История резерва и кассового разрыва</summary>
  ${a.trend.slice().reverse().map(x=>`<div class="listitem"><b>${date(x.date)}</b><p>Резерв ${rub(x.reserve)} · Нехватка ${rub(x.gap)}</p></div>`).join('')||'<small>История появится после завершённых дней.</small>'}</details></section>
  <section class="card"><h3>Точность прогноза расходов</h3>${a.error===null?'<p>Нужны завершённые дни с сохранёнными прогнозами.</p>':`<p>Среднее отклонение ${rub(a.error)} по ${a.predictions} сравнениям прогнозов с фактом.</p>`}</section>
- <section class="card"><div class="line"><h3>Распределение экономии</h3>${btn('reviewEdit','Итоги сегодня','small',q.date)}</div>
- ${pendingReviewDates(q).slice(0,14).map(d=>`<div class="listitem line"><small>${date(d)}</small>${btn('reviewEdit','Подвести итоги','small',d)}</div>`).join('')}
- ${history.map(x=>{const r=M.summary(s,x.date,q.date,q);return `<div class="listitem"><div class="line"><b>${date(x.date)}</b><b>${rub(M.reviewTotal(x))}</b></div>
- ${r.requiresCorrection?'<p class="warn">Есть изменения для корректировки.</p>':''}<div class="row">${btn('reviewEdit','Изменить','small',x.date)}${btn('reviewUndo','Отменить','small',x.date)}</div></div>`}).join('')||'<small>Распределения появятся после подтверждения вечерних итогов.</small>'}</section>`;
+ <section class="card menu">${linkRow('history','История рекомендаций','review')}</section>`;
+}
+function reviewHistory(q){
+ const history=M.data(s).reviews.filter(x=>x.status==='accepted').slice().reverse();
+ return `<h2>История рекомендаций</h2> <section class="card"><div class="line"><h3>Распределение экономии</h3>${jump('review','Итоги сегодня',q.date)}</div>
+ ${pendingReviewDates(q).map(d=>`<div class="listitem line"><small>${date(d)} ${F.parse(d).getFullYear()}</small>${jump('review','Подвести итоги',d)}</div>`).join('')}
+ ${history.map(x=>{const r=M.summary(s,x.date,q.date,q);return `<div class="listitem"><div class="line"><b>${date(x.date)} ${F.parse(x.date).getFullYear()}</b><b>${rub(M.reviewTotal(x))}</b></div>
+ ${r.requiresCorrection?'<p class="warn">Есть изменения для корректировки.</p>':''}<div class="row">${jump('review','Открыть',x.date)}${btn('reviewUndo','Отменить','small',x.date)}</div></div>`}).join('')||'<small>Распределения появятся после подтверждения вечерних итогов.</small>'}</section>`;
 }
 
 function updateManager(patch){s={...s,manager:{...M.data(s),...patch}};}
@@ -216,7 +172,7 @@ function manageAction(action,key){
     if(confirm(`Учесть распределение ${rub(r.available)} за ${date(key)}?`)){s=M.setReview(s,key,r.suggestion);changed();}
     break;
    }
-   case 'reviewDefer': s=M.deferReview(s,key);changed();break;
+   case 'reviewDefer': s=M.deferReview(s,key);changed();goBack();break;
    case 'reviewUndo':
     if(confirm('Отменить распределение в учёте? Оставшиеся суммы вернутся в свободный остаток.')){s=M.release(s,key);changed();}
     break;
