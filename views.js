@@ -83,29 +83,51 @@ function nextEvent(q){
  const when=day===q.date?'Сегодня':day===F.add(q.date,1)?'Завтра':(day<q.date?'Просрочено · ':'')+date(day);
  return linkRow('calendar',event.title,'calendar',(income?'+':'−')+rub(event.amount),when+(income?' · Поступление':payment.debt?' · Возврат займа':' · Платёж'),day);
 }
-function advice(q){
- const p=q.forecast,r=M.summary(s,q.date,q.date,q);
- if(!s.tx.length&&!s.settings.opening&&!s.bills.length&&!s.goals.length&&!M.data(s).salaries.length)
-  return ['Укажите начальный остаток','Так я смогу рассчитать бюджет на сегодня.','Настройки','settings'];
+function zeroBudgetAdvice(q,r){
+ const p=q.forecast;
+ const warning=cushionWarning(q.balance,q.cushion);
+ if(warning)return ['Проверьте суммы',warning,'Настройки','settings'];
+ if(q.balance<0)return ['Остаток ниже нуля',`Расходы превышают имеющиеся деньги на ${rub(-q.balance)}.`,'К операциям','tx'];
+ if(q.limit>0&&r.spent>=q.limit)
+  return ['Бюджет на сегодня израсходован',`Из дневного бюджета потрачено ${rub(r.spent)}.`,'К операциям','tx'];
+ if(q.limit>0&&r.oldTotal>0&&r.oldTotal>=r.savings&&r.old?.status==='accepted')
+  return ['Деньги уже распределены',`В итогах дня учтено ${rub(r.oldTotal)}.`,'Итоги дня','review',q.date];
+ if(p.firstGap&&p.firstGap>q.date)
+  return ['Впереди нехватка средств',`С ${date(p.firstGap)} денег на платежи не хватит даже без новых трат.`,'К прогнозу','forecast'];
+ if(q.goalSaved>0&&q.balance-q.cushion<=q.goalSaved)
+  return ['Нет свободных денег','Остаток защищён в накоплениях. Проверьте суммы в целях.','К целям','goals'];
+ const payment=q.bills.find(b=>b.reserved>0||b.due<=p.through);
+ if(payment&&(q.balance>q.cushion+q.goalSaved||p.gap))
+  return ['Деньги нужны на платежи',`Проверьте обязательства на ${date(payment.due)} и резерв платежей.`,'Календарь','calendar',payment.due];
+ if(q.cushion>0&&q.balance===q.cushion)
+  return ['Нет свободных денег','Весь остаток находится в финансовой подушке.','К подушке','cushion'];
+ if(q.free>0)return ['Недостаточно свободных денег','При распределении на весь период выходит меньше копейки в день.','К прогнозу','forecast'];
+ if(p.nextSalary)return ['Нет свободных денег','Зарплата пока в плане. Отметьте её, когда деньги поступят.','Календарь','calendar',p.nextSalary.date];
+ return ['Нет свободных денег','Проверьте начальный остаток и фактические поступления.','Настройки','settings'];
+}
+function advice(q,r){
+ const p=q.forecast;
+ if(!q.daily)return zeroBudgetAdvice(q,r);
  if(r.requiresCorrection)return ['Проверьте итоги дня','После распределения изменились расходы или бюджет.','Сверить суммы','review',q.date];
  if(!r.old&&new Date().getHours()>=20)
   return ['Подведите итоги дня',r.overspend?'Расходы превысили дневной план.':'Проверьте расходы и распределение остатка.','Итоги дня','review',q.date];
  if(r.old?.status==='deferred')return ['Вернитесь к итогам дня','Вы отложили решение о распределении.','Продолжить','review',q.date];
- if(p.gap)return ['Проверьте ближайшие платежи',`К ${date(p.firstGap)} денег на обязательные расходы не хватит.`,'Открыть прогноз','forecast'];
  if(p.overdue.length)return ['Уточните дату зарплаты','Дата прошла, а доход ещё не отмечен.','В календарь','calendar',p.overdue[0].date];
  if(p.undatedDebts.length)return ['Укажите срок возврата','Без даты долг не попадёт в прогноз.','К займам','loans'];
  const prior=pendingReviewDates(q)[0];
  if(prior)return [`Подведите итоги за ${date(prior)}`,'За этот день осталось неподтверждённое решение.','Итоги дня','review',prior];
  if(p.habitualGap)return ['Ориентируйтесь на дневной бюджет','При привычных тратах денег на платежи может не хватить.','Открыть прогноз','forecast'];
- if(q.todayBudgetSpent>q.limit)return ['Сверьтесь с прогнозом','Сегодня вы потратили больше дневного плана.','На завтра','forecast'];
  if(!M.salaries(s,q.date).length)return ['Добавьте дату зарплаты','Так прогноз учтёт ближайшее поступление.','В календарь','calendar'];
  if(F.evening(s,q.date,q).total)return ['Проверьте план накоплений','После обязательных платежей можно пополнить цели.','К плану','plan'];
  return ['Следуйте дневному плану','При таких расходах денег на обязательные платежи хватит.','Открыть прогноз','forecast'];
 }
 function tip(q){
- const [title,reason,action,screen,key]=advice(q);
+ const r=M.summary(s,q.date,q.date,q);
+ const [title,reason,action,screen,key]=advice(q,r);
+ const evening=!q.daily&&screen!=='review'&&(r.requiresCorrection||(!r.old&&new Date().getHours()>=20));
  return `<section class="card tip ${q.state.color}"><div class="tip-title">${icon('assistant')}Помощник</div>
- <h3>${esc(title)}</h3><div class="muted">${esc(reason)}</div>${jump(screen,action,key,'text-action')}</section>`;
+ <h3>${esc(title)}</h3><div class="muted">${esc(reason)}</div>${jump(screen,action,key,'text-action')}
+ ${evening?jump('review',r.requiresCorrection?'Сверить итоги дня':'Подвести итоги дня',q.date,'small'):''}</section>`;
 }
 function addButton(){
  return `<button class="primary full add-op" data-act="addExpense">${icon('plus')}Добавить операцию</button>`;
@@ -121,12 +143,14 @@ function home(q){
  ${tip(q)}<div class="dock">${addButton()}</div>`;
 }
 function balance(q){
+ const warning=cushionWarning(q.balance,q.cushion);
  const tx=s.tx.filter(x=>x.date<=q.date);
  const total=kind=>F.sum(tx.filter(x=>x.kind===kind).map(x=>x.amount));
  return `<h2>Общий остаток</h2><section class="card"><b class="metric">${rub(q.balance)}</b>
  ${moneyLine('На начало учёта',s.settings.opening)}${moneyLine('Доходы',total('income'))}${moneyLine('Расходы',-total('expense'))}
  ${jump('tx','Все операции','','full')}</section>
  <h2>В составе остатка</h2><section class="card">
+ ${warning?`<p class="warn">${esc(warning)}</p>${jump('settings','Проверить суммы')}`:''}
  ${moneyLine('Свободные деньги',q.free)}${moneyLine('Отложено на платежи',F.sum(q.bills.map(x=>x.reserved)))}
  ${moneyLine('Финансовая подушка',q.cushion)}${moneyLine('Личные цели',q.goalSaved)}
  <p class="muted">Оперативный резерв (${rub(q.reserve)}) входит в свободные деньги. Ожидаемые поступления учитываются только в прогнозе.</p>
@@ -134,13 +158,14 @@ function balance(q){
 }
 function budget(q){
  const r=M.summary(s,q.date,q.date,q);
+ const why=q.daily?null:zeroBudgetAdvice(q,r);
  return `<h2>Бюджет на сегодня</h2><section class="card"><b class="metric">${rub(q.daily)}</b>
- <p class="muted">Ориентир для оставшихся трат. Вы можете потратить больше.</p>
- ${moneyLine('План на начало дня',q.limit)}${moneyLine('Потрачено за день',q.todaySpent)}
+ ${why?`<p><b>${esc(why[0])}</b></p><p>${esc(why[1])}</p>${['review','forecast'].includes(why[3])?'':jump(why[3],why[2],why[4])}`:'<p class="muted">Ориентир для оставшихся трат.</p>'}
+ ${moneyLine('План на день',q.limit)}${moneyLine('Потрачено за день',q.todaySpent)}
  ${q.todaySpent!==q.todayBudgetSpent?moneyLine('Из дневного бюджета',q.todayBudgetSpent):''}
  ${r.oldTotal?moneyLine('Уже распределено',r.oldTotal):''}
  ${r.overspend?moneyLine('Сверх плана',r.overspend):''}
- <p>План фиксируется в начале дня по прогнозу на 30 дней. Траты и распределение уменьшают доступную сумму. Новые обязательства могут снизить её ещё сильнее.</p>
+ <p>План рассчитан по прогнозу на 30 дней. При изменении доходов, накоплений и платежей он обновляется. Траты и распределение за сегодня вычитаются один раз.</p>
  <small>Платежи из календаря и возвраты займов уже учтены в прогнозе.</small>
  ${jump('review','Итоги дня',q.date,'full')}${jump('forecast','Прогноз бюджета','','full')}</section>`;
 }
@@ -275,7 +300,7 @@ function review(q){
  <section class="card">
  ${!accepted&&day===q.date&&new Date().getHours()<20?'<small>Предварительный расчёт до 20:00</small>':''}
  ${r.requiresCorrection?'<p class="warn">Расходы или бюджет изменились. Новое распределение заменит предыдущее.</p>':''}
- ${moneyLine('План на начало дня',r.limit)}${moneyLine('Потрачено за день',r.totalSpent)}
+ ${moneyLine('План на день',r.limit)}${moneyLine('Потрачено за день',r.totalSpent)}
  ${r.totalSpent!==r.spent?moneyLine('Из дневного бюджета',r.spent):''}
  ${moneyLine(r.overspend?'Сверх плана':'Осталось',r.overspend||r.savings)}
  ${r.available<r.savings?moneyLine('Доступно для распределения',r.available):''}
@@ -290,7 +315,7 @@ function review(q){
  <p class="state-text ${r.state.color}">${esc(r.state.label)}</p><p>${esc(r.state.reason)}</p>
  ${amounts.goals.map(item=>moneyLine(s.goals.find(g=>g.id===item.id)?.title||'Удалённая цель',item.amount)).join('')}
  ${moneyLine('Прогноз на завтра',r.tomorrowBudget)}${moneyLine(accepted?'Изменение займа после подтверждения':'Изменение оценки займа за день',r.loanChange)}
- <p>Остаток считается от плана на начало дня. Оплаты из календаря и возвраты займов учитываются отдельно. Оперативный резерв остаётся доступным.</p></details>`;
+ <p>Остаток считается от плана на день. Оплаты из календаря и возвраты займов учитываются отдельно. Оперативный резерв остаётся доступным.</p></details>`;
 }
 function assistant(q){
  return `<h2>Финансовый помощник</h2>${tip(q)}
@@ -309,7 +334,7 @@ function forecast(q){
  ${moneyLine('Прогноз на завтра',p.tomorrowBudget)}
  ${p.nextSalary?moneyLine('До зарплаты · '+date(p.nextSalary.date),p.beforeSalary):'<p class="muted">Для прогноза до зарплаты укажите дату поступления в календаре.</p>'}
  <details><summary>Как рассчитан бюджет</summary>
- ${moneyLine('План на начало дня',q.limit)}${moneyLine('Бюджет на сегодня',q.daily)}${moneyLine('Максимум на одну покупку',q.maximum)}
+ ${moneyLine('План на день',q.limit)}${moneyLine('Бюджет на сегодня',q.daily)}${moneyLine('Максимум на одну покупку',q.maximum)}
  ${moneyLine('Привычный расход',p.habitualToday)}${moneyLine('Резерв платежей с учётом плана',q.billReserve)}
  ${moneyLine(`Потрачено с ${date(q.start)} по ${date(q.end)}`,q.spent)}
  <small>Дневной план рассчитан по минимальному доступному остатку с учётом сроков платежей и поступлений. ${q.history.preliminary?'Оценка привычных трат предварительная.':''}</small></details></section>

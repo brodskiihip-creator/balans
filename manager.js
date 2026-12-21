@@ -215,19 +215,21 @@ function uniformLimit(days,initial){
  }
  return Math.max(0,limit);
 }
+// Reconstruct today's amount before ordinary purchases. The cash balance
+// already includes them, so adding them back here keeps the plan invariant.
 function openingLimit(flow,spent){
  const beforeExpenses=flow.initial+spent;
  return Math.max(0,Math.min(beforeExpenses,uniformLimit(flow.days,beforeExpenses)));
 }
-function project(s,t,q,flow,limit,review,unallocatedLimit){
+function project(s,t,q,flow,limit,review){
  const {initial,days}=flow;
  const mandatoryOnly=balancePath(days,initial,()=>0);
  const minimum=lowest(mandatoryOnly,initial);
  const maximum=Math.max(0,minimum);
- const liveLimit=Math.min(limit,unallocatedLimit);
- const daily=Math.max(0,Math.min(maximum,liveLimit-q.todayBudgetSpent-reviewTotal(review)));
- const closed=review?.status==='accepted';
- const spendToday=closed?0:daily;
+ const daily=Math.max(0,Math.min(maximum,limit-q.todayBudgetSpent-reviewTotal(review)));
+ // A partial settlement or a later income can leave money available today.
+ const closed=review?.status==='accepted'&&daily===0;
+ const spendToday=daily;
  const afterActualToday=mandatoryOnly[0].balance;
  const tomorrowBudget=uniformLimit(days.slice(1),afterActualToday);
  const steady=uniformLimit(days.slice(1),afterActualToday-spendToday);
@@ -239,7 +241,7 @@ function project(s,t,q,flow,limit,review,unallocatedLimit){
  const habitualGap=Math.max(0,-lowest(habitual,initial));
  const firstGap=initial<0?t:mandatoryOnly.find(x=>x.balance<0)?.date??null;
  const habitualFirstGap=initial<0?t:habitual.find(x=>x.balance<0)?.date??null;
- const reference=balancePath(days,initial,(row,i)=>i===0?0:Math.max(liveLimit,row.ordinary));
+ const reference=balancePath(days,initial,(row,i)=>i===0?0:Math.max(limit,row.ordinary));
  const lockable=gap||habitualGap?0:Math.max(0,lowest(reference,initial));
  let returnDate=null;
  if(gap){
@@ -260,7 +262,7 @@ function classify(q,p,history){
  if(p.gap)return {id:'risk',color:'red',label:'Риск',reason:`Даже без повседневных расходов прогноз показывает нехватку средств с ${p.firstGap.split('-').reverse().join('.')}.`};
  if(p.habitualGap)return {id:'risk',color:'yellow',label:'Риск при привычных расходах',reason:'Безопасный бюджет покрывает прогнозируемые платежи. При привычных тратах денег может не хватить.'};
  if(p.overdue.length||p.undatedDebts.length)return {id:'stability',color:'yellow',label:'Стабильность',reason:'Уточните даты просроченных зарплат и возврата долгов. Прогноз может измениться.'};
- if(history.preliminary||q.todayBudgetSpent>q.limit)return {id:'stability',color:'yellow',label:'Стабильность',reason:history.preliminary?'Истории пока мало, оценка привычных расходов предварительная.':'Сегодня расходы превысили зафиксированный безопасный бюджет.'};
+ if(history.preliminary||q.todayBudgetSpent>q.limit)return {id:'stability',color:'yellow',label:'Стабильность',reason:history.preliminary?'Истории пока мало, оценка привычных расходов предварительная.':'Сегодня расходы превысили план на день.'};
  if(p.lockable>0&&q.goalPlan>0)return {id:'wellbeing',color:'blue',label:'Благополучие',reason:'Прогноз покрывает платежи и позволяет отложить часть экономии.'};
  return {id:'stability',color:'green',label:'Стабильность',reason:'При безопасном бюджете прогнозируемой нехватки нет.'};
 }
@@ -290,15 +292,17 @@ function release(s,day){
 }
 function dashboard(s,t=F.day()){
  const q=core(s,t), history=habits(s,t), flow=cashFlow(s,t,q,history);
- const fixed=data(s).journal.find(x=>x.date===t)?.safeLimit;
  const review=data(s).reviews.find(x=>x.date===t);
- let unallocatedLimit=openingLimit(flow,q.todayBudgetSpent);
+ // Today's journal is a snapshot for history. Always use the current forecast
+ // for the active day, even immediately after restoring an older snapshot.
+ // Undo today's settlement in the calculation only. project() subtracts its
+ // full amount once, including money assigned to goals and the cushion.
+ let limit;
  if(review?.status==='accepted'){
   const before=release(s,t), previous=core(before,t);
-  unallocatedLimit=openingLimit(cashFlow(before,t,previous,history),previous.todayBudgetSpent);
- }
- const limit=fixed??unallocatedLimit;
- const forecast=project(s,t,q,flow,limit,review,unallocatedLimit);
+  limit=openingLimit(cashFlow(before,t,previous,history),previous.todayBudgetSpent);
+ }else limit=openingLimit(flow,q.todayBudgetSpent);
+ const forecast=project(s,t,q,flow,limit,review);
  const free=Math.max(0,flow.initial), reserve=Math.min(free,reserveBalance(s,t));
  const goalCap=Math.min(forecast.lockable,free-reserve);
  const goals=q.goalPlan>goalCap?core(s,t,goalCap):q;
@@ -326,7 +330,11 @@ function spendReserve(s,expense){
  const entry={...expense,created:prior?.date===expense.date?prior.created:reserveTime(without,expense.created),reserveUsed:expense.amount};
  return {...s,tx:without.tx.concat(entry)};
 }
-function dayBasis(s,day,now){
+function dayBasis(s,day,now,current){
+ if(day===now){
+  const q=current??dashboard(s,now);
+  return {limit:q.limit,q};
+ }
  const record=data(s).journal.find(x=>x.date===day);
  const review=data(s).reviews.find(x=>x.date===day);
  const view=historical(release(s,day),day);
@@ -337,9 +345,9 @@ function dayBasis(s,day,now){
  return {limit,q};
 }
 function summary(s,day,now=F.day(),current){
- const {q:planned,limit}=dayBasis(s,day,now);
- const before=release(s,day);
  const today=current??dashboard(s,now);
+ const {q:planned,limit}=dayBasis(s,day,now,today);
+ const before=release(s,day);
  const revisable=before===s?today:dashboard(before,now);
  const spent=planned.todayBudgetSpent;
  const savings=Math.max(0,limit-spent);
@@ -428,11 +436,16 @@ function deferReview(s,day,now=F.day()){
 function observe(s,q){
  const m=data(s);
  const old=m.journal.find(x=>x.date===q.date);
- if(old?.safeLimit!==undefined)return s;
+ if(old?.safeLimit===q.limit)return s;
+ if(old){
+  // Keep the original prediction and historical observations intact.
+  const journal=m.journal.map(x=>x===old?{...x,safeLimit:q.limit}:x);
+  return {...s,manager:{...m,journal}};
+ }
  if(!s.tx.length&&!s.settings.opening&&!s.bills.length&&!s.goals.length&&!m.salaries.length)return s;
- const entry={date:q.date,limit:old?.limit??q.limit,safeLimit:q.limit,reserve:q.cushion+q.reserve,gap:q.forecast.minimumLoan,
-  predicted:old?.predicted??q.forecast.expectedTomorrow};
- return {...s,manager:{...m,journal:m.journal.filter(x=>x.date!==q.date).concat(entry).sort((a,b)=>a.date.localeCompare(b.date))}};
+ const entry={date:q.date,limit:q.limit,safeLimit:q.limit,reserve:q.cushion+q.reserve,gap:q.forecast.minimumLoan,
+  predicted:q.forecast.expectedTomorrow};
+ return {...s,manager:{...m,journal:m.journal.concat(entry).sort((a,b)=>a.date.localeCompare(b.date))}};
 }
 function analytics(s,t=F.day()){
  const m=data(s);

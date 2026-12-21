@@ -51,7 +51,7 @@ test('Фактические траты меняют остаток и завт�
  assert.equal(review(s).savings,26904);assert.equal(review(s).totalSpent,65000);
  assert.deepEqual(review(s).suggestion,{future:5381,reserve:21523,cushion:0,goals:[]});
 });
-test('Лимит сохраняется при изменении зарплаты, даты платежа и записи расходов задним числом',()=>{
+test('Лимит обновляется при изменении зарплаты, даты платежа и записи расходов задним числом',()=>{
  let s=fixture();
  s.manager.journal=[{date:today,limit:100000,reserve:70000,gap:170000,predicted:100000}];
  s=lock(s);
@@ -59,10 +59,13 @@ test('Лимит сохраняется при изменении зарплат
  s.manager.salaries[0].amount+=1000000;
  s.bills[0].due='2026-12-31';
  s.tx.push(tx('retro','expense',40000,'2026-12-08'));
- assert.equal(q(s).limit,91904);
+ assert.equal(q(s).limit,231666);
+ assert.equal(review(s).limit,231666);
  assert.notEqual(q(s).forecast.tomorrowBudget,96500);
- assert.notEqual(M.dashboard(s,tomorrow).limit,91904);
- assert.equal(lock(s),s);
+ assert.notEqual(M.dashboard(s,tomorrow).limit,231666);
+ const updated=lock(s);
+ assert.deepEqual(updated.manager.journal,[{...s.manager.journal[0],safeLimit:231666}]);
+ assert.equal(lock(updated),updated);
 });
 test('Нулевой расход оставляет всю экономию ликвидной и пополняет оперативный резерв при риске',()=>{
  const s=lock(fixture()), r=review(s);
@@ -124,9 +127,14 @@ test('При риске распределение в цели и подушку
 });
 test('Пополнение оперативного резерва разрешено даже при неизбежном разрыве и не увеличивает заём',()=>{
  const s=lock(fixture());s.bills[0].amount=7000000;
- const initial=q(s), proposed=review(s).suggestion;
- assert.equal(initial.forecast.minimumLoan,570000);assert.equal(proposed.reserve,73523);
- const updated=M.setReview(s,today,proposed,today);
+ const initial=q(s);
+ assert.equal(initial.forecast.minimumLoan,570000);
+ assert.equal(review(s).savings,0); // No fictitious savings after the bill change.
+ const previous=F.add(today,-1);
+ s.manager.journal.unshift({...s.manager.journal[0],date:previous});
+ const proposed=M.summary(s,previous,today).suggestion;
+ assert.equal(proposed.reserve,73523);
+ const updated=M.setReview(s,previous,proposed,today);
  assert.equal(q(updated).reserve,73523);assert.equal(q(updated).forecast.minimumLoan,initial.forecast.minimumLoan);
  assert.equal(q(updated).free,initial.free);assert.equal(q(updated).balance,initial.balance);assert.deepEqual(updated.tx,s.tx);
 });
@@ -181,7 +189,7 @@ test('Остаток прежнего лимита не становится д�
  const s=lock(fixture());
  s.settings.opening=0;
  const r=review(s);
- assert.equal(r.limit,91904);assert.equal(r.savings,91904);
+ assert.equal(r.limit,0);assert.equal(r.savings,0);
  assert.equal(q(s).daily,0);assert.equal(r.available,0);
  assert.deepEqual(r.suggestion,{future:0,reserve:0,cushion:0,goals:[]});
  assert.throws(()=>M.setReview(s,today,{future:100,reserve:0,goals:[]},today),/превышает/);
@@ -255,7 +263,7 @@ test('Старая цель-подушка включена в одну стро
   history:[{date:today,amount:30000,reviewDate:today}]};
  s.settings.safety=10000;
  s.goals.push(pillow);
- const r={date:today,applied:today,status:'accepted',limit:q(s).limit,spent:0,future:5000,reserve:10000,cushion:20000,
+ const r={date:today,applied:today,status:'accepted',limit:Math.floor((s.settings.opening-s.settings.safety)/31),spent:0,future:5000,reserve:10000,cushion:20000,
   goals:[{id:'pillow',amount:30000}]};
  s.manager.reviews.push(r);
  assert.deepEqual(M.allocationView(s,r),{future:5000,reserve:10000,cushion:50000,goals:[]});
@@ -315,5 +323,109 @@ test('Аналитика рассчитывает экономию по сохр
  assert.equal(r.predictions,1);assert.equal(r.error,35000);assert.equal(r.week.days,2);
  const [first,second]=s.manager.journal;
  assert.equal(r.week.savings,first.safeLimit+second.safeLimit-65000);assert.equal(r.trend.length,2);
+});
+// A four-day bridge until the first salary, with no transaction history.
+function bridge(){
+ const s=F.empty();
+ s.settings.opening=900200;s.settings.safety=500000;
+ s.manager={...M.empty(),cushionTarget:25000000,
+  journal:[{date:today,limit:0,safeLimit:0,reserve:0,gap:0,predicted:0}],
+  salaries:[4,9].map((n,i)=>({id:'pay'+i,title:'Зарплата',date:F.add(today,n),amount:4000000}))};
+ s.bills=[4,10].map((n,i)=>({id:'due'+i,title:'Платёж',due:F.add(today,n),anchor:9+n,amount:600000,monthly:false,paid:false,split:true,reserved:0}));
+ s.goals=[{...plentiful().goals[0],mode:'fast',target:20000000}];
+ return s;
+}
+test('Старый ноль заменяется прогнозом до зарплаты без истории и недельного плана',()=>{
+ const s=bridge(),d=q(s);
+ assert.equal(d.balance,900200);assert.equal(d.free,400200);assert.equal(d.cushion,500000);
+ assert.equal(d.limit,100050);assert.equal(d.daily,100050);
+ assert.equal(review(s).savings,d.daily);
+ assert.equal(d.forecast.rows[3].balance,0);
+ assert.equal(d.forecast.rows[4].income,4000000);assert.equal(d.forecast.rows[4].mandatory,600000);
+ const updated=lock(s);
+ assert.equal(updated.manager.journal[0].safeLimit,d.limit);
+ assert.equal(lock(updated),updated);assert.ok(M.valid(updated));
+});
+test('Исправления начальных сумм, освобождение цели и даты поступления меняют только сегодняшний план',()=>{
+ let s=bridge();
+ const yesterday=F.add(today,-1);
+ const past={...s.manager.journal[0],date:yesterday,safeLimit:120000};
+ s.manager.journal.unshift({...past});
+ s.settings.opening=s.settings.safety;
+ s=lock(s);assert.equal(q(s).daily,0);
+ s.settings.opening+=400000;
+ s=lock(s);assert.equal(q(s).daily,100000);
+ s.settings.safety+=40000;
+ s=lock(s);assert.equal(q(s).daily,90000);
+ s.goals[0].saved=40000;
+ s=lock(s);assert.equal(q(s).daily,80000);
+ s.goals[0].saved-=20000;
+ s.goals[0].history.push({date:today,amount:-20000});
+ s=lock(s);assert.equal(q(s).daily,85000);
+ s.manager.salaries[0].date=F.add(today,5);
+ s=lock(s);assert.equal(q(s).daily,0);assert.equal(q(s).forecast.gap,260000);
+ s.bills[0].due=F.add(today,5);
+ s=lock(s);assert.equal(q(s).daily,68000);
+ assert.deepEqual(s.manager.journal[0],past);
+ assert.equal(M.summary(s,yesterday,today).limit,past.safeLimit);
+});
+test('После расхода при создании, правке и удалении платежа вычитается вся покупка',()=>{
+ let s=lock(bridge());
+ s.tx.push(tx('shop','expense',25000));
+ s=lock(s);assert.equal(q(s).daily,75050);assert.equal(q(s).limit,100050);
+ s.bills.push({...s.bills[0],id:'extra',amount:40000,due:tomorrow});
+ s=lock(s);assert.equal(q(s).daily,65050);
+ s.bills.at(-1).amount=400200;
+ s=lock(s);assert.equal(q(s).daily,0);assert.equal(review(s).savings,0);
+ s.bills.at(-1).due=F.add(today,6);
+ s=lock(s);assert.equal(q(s).daily,75050);
+ s.bills.at(-1).due=tomorrow;s=lock(s);s.bills.pop();
+ s=lock(s);assert.equal(q(s).daily,75050);
+ s.tx[0].amount=35000;assert.equal(q(s).daily,65050);
+ s.tx.pop();assert.equal(q(s).daily,100050);
+});
+test('Доход, его исправление, удаление и фактическая зарплата учитываются по одному разу',()=>{
+ let s=lock(bridge());
+ s.tx.push(tx('shop','expense',20000),tx('extra','income',40000));
+ s=lock(s);assert.equal(q(s).daily,90050);
+ s.tx.at(-1).amount=80000;
+ s=lock(s);assert.equal(q(s).daily,100050);
+ s.tx.pop();s=lock(s);assert.equal(q(s).daily,80050);
+ s.tx.push(tx('received','income',4000000,today,{salaryId:'pay0'}));
+ s=lock(s);
+ const d=q(s);
+ assert.equal(d.balance,4880200);assert.equal(d.forecast.rows[4].income,0);
+ assert.equal(d.forecast.nextSalary.id,'pay1');
+ assert.equal(d.limit,Math.floor((4400200+4000000-1200000)/31));
+ assert.equal(d.daily,d.limit-20000);
+});
+test('Пересчёт после распределения не возвращает резерв, взнос в подушку, цели и деньги на будущее',()=>{
+ let s=lock(plentiful());s.tx.push(tx('food','expense',35000));
+ const original=q(s).limit;
+ const allocation={reserve:10000,cushion:20000,future:30000,goals:[{id:'goal',amount:15000}]};
+ s=lock(M.setReview(s,today,allocation,today));
+ assert.equal(q(s).limit,original);assert.equal(q(s).daily,original-35000-75000);
+ const saved=JSON.stringify(s.manager.reviews);
+ s.tx.push(tx('income','income',310000),tx('late','expense',1000));
+ s=lock(s);
+ assert.equal(q(s).limit,original+10000);
+ assert.equal(q(s).daily,original+10000-36000-75000);
+ assert.equal(q(s).forecast.rows[0].spending,q(s).daily);
+ assert.equal(review(s).savings,original+10000-36000);assert.ok(review(s).requiresCorrection);
+ assert.equal(JSON.stringify(s.manager.reviews),saved);
+ assert.equal(lock(s),s);assert.equal(q(s).reserve,10000);assert.equal(q(s).cushion,20000);
+ const updated=lock(M.setReview(s,today,review(s).suggestion,today));
+ assert.equal(q(updated).daily,0);assert.equal(updated.manager.reviews.length,1);
+ assert.equal(q(updated).limit,q(s).limit);assert.equal(q(updated).balance,q(s).balance);
+});
+test('Повседневные расходы любой величины не увеличивают дневной план',()=>{
+ let s=lock(bridge()),spent=0;
+ for(const amount of [1,5022,65000,30027,400000]){
+  spent+=amount;s.tx.push(tx(String(amount),'expense',amount));
+  s=lock(s);
+  assert.equal(q(s).limit,100050);
+  assert.equal(q(s).daily,Math.max(0,100050-spent));
+  assert.equal(review(s).savings,q(s).daily);
+ }
 });
 console.log(`Всего ${count} проверок финансового управляющего`);
