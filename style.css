@@ -120,3 +120,6 @@ input[type=date]{-webkit-appearance:none;min-height:47px}
 .screen-goal .card .row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .screen-calendar [data-act=prev],.screen-calendar [data-act=next],[data-close]{min-width:44px}
 .screen-review small,.screen-goal small,.screen-budget small{font-size:14px}
+#settings-form h3:not(:first-child){margin-top:20px}
+#opening-warning:not(:empty){margin:10px 0}
+#opening-total{font-size:18px}

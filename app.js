@@ -1,10 +1,10 @@
 'use strict';
-const APP_VERSION='4.0';
+const APP_VERSION='4.1';
 const F=Finance,M=BalansManager,$=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 const cats=['Продукты','Транспорт','Жильё','Кафе и развлечения','Бытовые покупки','Здоровье','Подписки','Покупки','Обязательные платежи','Прочее'];
 const id=()=>crypto.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:0,maximumFractionDigits:2}).format(n/100);
+const rub=n=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:n%100?2:0,maximumFractionDigits:2}).format(n/100);
 const date=s=>F.parse(s).toLocaleDateString('ru-RU',{day:'numeric',month:'short'});
 const val=n=>n/100;const money=x=>Math.round(Number(String(x).replace(',','.'))*100);const today=()=>F.day();
 const btn=(a,t,cls='small',key='')=>`<button class="${cls}" data-act="${a}" data-id="${esc(key)}">${esc(t)}</button>`;
@@ -112,7 +112,44 @@ function billRow(b){
  if(b.debt)return `<div class="listitem"><div class="line"><b>${esc(b.title)}</b><b>${rub(b.amount)}</b></div><small>${date(b.due)} · Возврат займа</small><div class="row">${btn('loanRepay','Записать возврат','small',b.id)}</div></div>`;
  return `<div class="listitem"><div class="line"><div><b>${esc(b.title)}</b><br><small>${date(b.due)} · ${b.paid?'Оплачено':b.monthly?'Ежемесячно':'Разовый платёж'}</small></div><b>${rub(b.amount)}</b></div>${b.paid?'':`<div class="bar"><i style="width:${100*Math.min(1,b.reserved/b.amount)}%"></i></div><small>Подтверждённый резерв: ${rub(b.reserved)} · Учтено в бюджете: ${rub(b.target??b.reserved)}</small><div class="row" style="margin-top:8px">${btn('reserve','Резерв','small',b.id)}${btn('pay','Оплатить','primary small',b.id)}${btn('editBill','Изменить','small',b.id)}${btn('delBill','Удалить','small',b.id)}</div>`}</div>`}
 function calendar(q){let d=F.parse(month+'-01'),n=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(),pad=(d.getDay()+6)%7;const salaryDays=M.salaries(s,q.date);let cells=Array.from({length:pad},()=>'<span></span>').join('');for(let i=1;i<=n;i++){let k=month+'-'+String(i).padStart(2,'0'),mark=s.tx.some(x=>x.date===k)||q.bills.some(b=>b.due===k)||salaryDays.some(pay=>pay.date===k);cells+=`<button data-act="day" data-id="${k}" class="${mark?'mark ':''}${k===today()?'current ':''}${k===selected?'selected':''}">${i}${mark?' ·':''}</button>`}return `<div class="heading"><h2>Календарь платежей</h2>${btn('addBill','＋ Платёж','primary small')}</div><div class="card"><div class="heading">${btn('prev','‹')}<b>${d.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</b>${btn('next','›')}</div><div class="calendar" style="margin-top:15px">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<small>${x}</small>`).join('')}${cells}</div></div><h2>${date(selected)}</h2><div class="card">${s.tx.filter(x=>x.date===selected).map(rowTx).join('')}${s.bills.filter(b=>b.due===selected).map(b=>billRow(q.bills.find(x=>x.id===b.id)||b)).join('')}${q.bills.filter(b=>b.debt&&b.due===selected).map(billRow).join('')}${salaryDays.filter(x=>x.date===selected).map(x=>moneyLine(`Ожидается · ${x.title}`,x.amount)).join('')}${!s.tx.some(x=>x.date===selected)&&!s.bills.some(b=>b.due===selected)&&!q.bills.some(b=>b.debt&&b.due===selected)&&!salaryDays.some(x=>x.date===selected)?'<div class="empty">Нет событий</div>':''}</div><h2>Другие неоплаченные платежи</h2><div class="card">${q.bills.filter(b=>b.due!==selected).map(billRow).join('')||'<div class="empty">Нет платежей</div>'}</div>${salaryCard(q)}`}
-function settings(q){return `<h2>Настройки</h2><form id="settings-form" class="card">${amt('opening','Остаток на момент начала учёта',s.settings.opening,-1000000000)}${amt('safety','Финансовая подушка на начало учёта, ₽',s.settings.safety)}${inp('weeklyLiving','Обычные расходы в неделю, ₽ (необязательно)',s.settings.weeklyLiving==null?'':val(s.settings.weeklyLiving),'number','inputmode="decimal" min="0" step="0.01"')}<small>Без аренды и других платежей из календаря. Оставьте пустым для оценки по завершённым неделям. Пока истории нет, автоматические цели не резервируют деньги.</small>${managerSettings(q)}${select('theme','Оформление',[['auto','Как на телефоне'],['light','Светлое'],['dark','Тёмное']],s.settings.theme)}<p class="muted">Периоды фиксированы: 1–15 и 16–последнее число. Не включайте в начальный остаток доходы, которые уже внесены в историю.</p><button class="primary full" type="submit">Сохранить</button></form><div class="card"><h3>Напоминание в 20:00</h3><p>Создайте в приложении «Напоминания» на iPhone ежедневное напоминание на 20:00: «Баланс: подвести итоги дня». В 20:00 итоги появятся в приложении или при следующем открытии. Фоновые уведомления требуют подключённого сервиса.</p></div><section class="card" id="balans-push" hidden></section>${linkRow('backup','Резервное копирование','archive')}<p class="muted">Баланс · Версия ${APP_VERSION}</p>`}
+function cushionWarning(balance,cushion,initial=false){
+ if(!cushion||cushion<=balance)return '';
+ const name=initial?'На начало учёта финансовая подушка':'Финансовая подушка';
+ return `${name} превышает общий остаток на ${rub(cushion-balance)}.`;
+}
+function openingWarning(q,opening,safety){
+ // Only the starting amounts are editable. Keep transactions, accepted
+ // distributions and any legacy cushion goals in the current comparison.
+ const actual=cushionWarning(q.balance-s.settings.opening+opening,q.cushion-s.settings.safety+safety);
+ return actual||cushionWarning(opening,safety,true);
+}
+function openingFields(q){
+ const {opening,safety}=s.settings;
+ return `<h3>На начало учёта</h3>
+ ${inp('freeOpening','Свободные деньги, ₽',val(opening-safety),'number','inputmode="decimal" step="0.01" required')}
+ ${amt('safety','Финансовая подушка, ₽',safety)}
+ <div class="line listitem"><label for="opening-total">Общий остаток</label><b><output id="opening-total" aria-live="polite">${rub(opening)}</output></b></div>
+ <div id="opening-warning" class="warn" role="alert">${esc(openingWarning(q,opening,safety))}</div>
+ <small>Укажите свободные деньги без подушки. Уже записанные операции и переводы учтутся отдельно.</small>`;
+}
+function openingValues(v){
+ const free=money(v.freeOpening),safety=nonnegative(v.safety);
+ const opening=free+safety;
+ if(!Number.isSafeInteger(free)||!Number.isSafeInteger(opening))throw Error('Проверьте начальные суммы.');
+ return {opening,safety};
+}
+function previewOpening(form){
+ const total=$('#opening-total'),warning=$('#opening-warning');
+ try{
+  const {opening,safety}=openingValues(Object.fromEntries(new FormData(form)));
+  total.textContent=rub(opening);
+  warning.textContent=openingWarning(M.dashboard(s),opening,safety);
+ }catch(err){
+  total.textContent='—';warning.textContent=err.message;
+ }
+}
+function settings(q){return `<h2>Настройки</h2><form id="settings-form" class="card">${openingFields(q)}
+ <h3>Планирование</h3>${inp('weeklyLiving','Обычные расходы в неделю, ₽ (необязательно)',s.settings.weeklyLiving==null?'':val(s.settings.weeklyLiving),'number','inputmode="decimal" min="0" step="0.01"')}<small>Без аренды и других платежей из календаря. Оставьте пустым для оценки по завершённым неделям. Пока истории нет, автоматические цели не резервируют деньги.</small>${managerSettings(q)}${select('theme','Оформление',[['auto','Как на телефоне'],['light','Светлое'],['dark','Тёмное']],s.settings.theme)}<p class="muted">Периоды фиксированы: 1–15 и 16–последнее число. Не включайте в начальный остаток доходы, которые уже внесены в историю.</p><button class="primary full" type="submit">Сохранить</button></form><div class="card"><h3>Напоминание в 20:00</h3><p>Создайте в приложении «Напоминания» на iPhone ежедневное напоминание на 20:00: «Баланс: подвести итоги дня». В 20:00 итоги появятся в приложении или при следующем открытии. Фоновые уведомления требуют подключённого сервиса.</p></div><section class="card" id="balans-push" hidden></section>${linkRow('backup','Резервное копирование','archive')}<p class="muted">Баланс · Версия ${APP_VERSION}</p>`}
 function backup(){return `<h2>Резервное копирование</h2><div class="card"><h3>Хранение на телефоне</h3><p>Версия ${APP_VERSION}. Все изменения сохраняются автоматически. Резервную копию не нужно загружать при каждом открытии.</p><p id="persist-state" class="muted">${durable?'Защита от автоматической очистки предоставлена системой.':'Система пока не подтвердила защиту от автоматической очистки.'}</p>${btn('persist','Запросить постоянное хранение','full')}<p class="muted">Запускайте приложение с одного и того же значка. Резервная копия нужна на случай удаления данных сайта или смены телефона.</p>${btn('backup','Скачать резервную копию','full')}<label>Восстановить из файла<input type="file" id="restore" accept=".json,application/json"></label></div>${btn('reset','Удалить все данные','danger full')}`}
 function form(title,body,submit){modal.innerHTML=`<div class="heading"><h2>${esc(title)}</h2><button data-close aria-label="Закрыть" type="button">×</button></div><form>${body}<p class="warn" id="form-error"></p><button class="primary full" type="submit">Сохранить</button></form>`;modal.querySelector('[data-close]').onclick=()=>modal.close();modal.querySelector('form').onsubmit=e=>{e.preventDefault();try{submit(Object.fromEntries(new FormData(e.target)));modal.close();changed()}catch(err){modal.querySelector('#form-error').textContent=err.message}};modal.showModal();modal.scrollTop=0}
 function positive(v){let n=money(v);if(!Number.isSafeInteger(n)||n<=0)throw Error('Введите положительную сумму');return n}
@@ -159,8 +196,26 @@ app.addEventListener('submit',e=>{
   catch(err){$('#estimate').textContent=err.message}
   return;
  }
- if(e.target.id!=='settings-form')return;e.preventDefault();let v=Object.fromEntries(new FormData(e.target));try{let opening=money(v.opening);if(!Number.isSafeInteger(opening))throw Error('Проверьте начальный остаток');const prefs={limit:optionalAmount(v,'dailyLimit'),reserveMin:nonnegative(v.reserveMin),cushionTarget:optionalAmount(v,'cushionTarget')};s.settings={opening,safety:nonnegative(v.safety),theme:v.theme,weeklyLiving:optionalAmount(v,'weeklyLiving')};updateManager(prefs);changed()}catch(err){alert(err.message)}});
-app.addEventListener('input',e=>{if(e.target.form?.id==='purchase-form')$('#estimate').textContent='';if(e.target.id==='search'){search=e.target.value;$('#records').innerHTML=records()}});
+ if(e.target.id!=='settings-form')return;
+ e.preventDefault();
+ const v=Object.fromEntries(new FormData(e.target));
+ try{
+  const {opening,safety}=openingValues(v);
+  const prefs={limit:optionalAmount(v,'dailyLimit'),reserveMin:nonnegative(v.reserveMin),cushionTarget:optionalAmount(v,'cushionTarget')};
+  const weeklyLiving=optionalAmount(v,'weeklyLiving');
+  const warning=openingWarning(M.dashboard(s),opening,safety);
+  if(warning&&!confirm(warning+' Сохранить суммы в таком виде?'))return;
+  s.settings={...s.settings,opening,safety,theme:v.theme,weeklyLiving};
+  updateManager(prefs);
+  changed();
+ }catch(err){alert(err.message)}
+});
+app.addEventListener('input',e=>{
+ const field=e.target;
+ if(field.form?.id==='settings-form'&&['freeOpening','safety'].includes(field.name))previewOpening(field.form);
+ if(field.form?.id==='purchase-form')$('#estimate').textContent='';
+ if(field.id==='search'){search=field.value;$('#records').innerHTML=records()}
+});
 app.addEventListener('change',async e=>{if(e.target.id!=='restore'||!e.target.files[0])return;try{let o=JSON.parse(await e.target.files[0].text());if(!validBackup(o))throw Error('Неподходящий или повреждённый файл');if(confirm('Заменить текущие данные резервной копией?')){s=o;changed()}}catch(err){alert(err.message)}e.target.value=''});
 async function init(){
  let remote=null, dbOK=false;

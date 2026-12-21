@@ -75,14 +75,16 @@ async function start(disk){
   assert.deepEqual(JSON.parse(d.local),d.db);
   assert.match(older.status(),/в другом окне/);
  });
- await test('Дневной лимит сохраняется при первом открытии старой базы и переживает повторный запуск',async()=>{
+ await test('Старая база получает дневной план, исправленный остаток и пересчёт переживают повторный запуск',async()=>{
   const d={db:state('Старая база',12)},app=await start(d);
   const fixed=app.read().manager.journal[0].safeLimit;
   assert.ok(fixed>0);
   app.run('s.settings.opening=200000;changed()');
   await app.run('queue');
   const reopened=await start(d);
-  assert.equal(reopened.read().manager.journal[0].safeLimit,fixed);
-  assert.equal(reopened.run('M.dashboard(s).limit'),fixed);
+  const expected=Math.floor(6200000/31);
+  assert.notEqual(expected,fixed);
+  assert.equal(reopened.read().manager.journal[0].safeLimit,expected);
+  assert.equal(reopened.run('M.dashboard(s).limit'),expected);
  });
  console.log('Всего '+n+' проверок хранилища пройдено (моделирование браузерных хранилищ).');})().catch(e=>{console.error(e);process.exitCode=1});
