@@ -34,7 +34,7 @@ function salaryCard(q){
   <small>${actual?`Получено ${date(actual.date)}`:`Ожидается ${date(p.date)}${p.date<q.date?' · уточните дату':''}`}</small>
   ${actual?'':`<div class="row">${btn('salaryReceive','Записать поступление','primary small',p.id)}${btn('salaryEdit','Изменить','small',p.id)}${btn('salaryDelete','Удалить','small',p.id)}</div>`}</div>`;
  }
- return `<section class="card"><div class="heading"><h3>Зарплаты</h3>${btn('salaryAdd','＋ Запланировать')}</div>
+ return `<section class="card"><h3>Зарплаты</h3>
  ${pending.map(row).join('')||'<small>Нет запланированных зарплат.</small>'}
  ${received.length?`<details><summary>Полученные зарплаты</summary>${received.map(row).join('')}</details>`:''}</section>`;
 }
@@ -88,7 +88,7 @@ function planSalary(old){
  form(old?'Изменить план зарплаты':'Запланировать зарплату',
   inp('title','Название',old?.title??'Зарплата','text','required maxlength="100"')+
   amt('amount','Ожидаемая сумма, ₽',old?.amount??'')+
-  inp('date','Ожидаемая дата',old?.date??today(),'date','required'),v=>{
+  inp('date','Ожидаемая дата',old?.date??(tab==='calendar'?selected:today()),'date','required'),v=>{
    if(!v.title.trim()||!v.date)throw Error('Укажите название и дату.');
    const plan={id:old?.id??id(),title:v.title.trim(),amount:positive(v.amount),date:v.date};
    updateManager({salaries:M.data(s).salaries.filter(x=>x.id!==plan.id).concat(plan)});

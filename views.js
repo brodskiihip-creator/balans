@@ -3,6 +3,8 @@
 // Routes and selection live only in memory. Backups contain no presentation state.
 const nav=[['home','Главная'],['tx','Операции'],['goals','Цели'],['more','Ещё']];
 const paths={
+ external:'M5 19 19 5M5 5h14v14',
+ guide:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 0 1 6 0c0 2.5-3 2-3 5m0 3v.2',
  home:'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
  tx:'M3 7h17l-4-4M21 17H4l4 4',
  goals:'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m-4 0v4h4',
@@ -21,10 +23,10 @@ const paths={
  review:'M5 3h14v18H5zM9 8h6m-6 6 2 2 4-5'
 };
 function icon(name){
- return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+ return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
 }
 const screens=()=>({
- home,tx:transactions,goals,more,calendar,assistant,analytics:insights,history:reviewHistory,settings,backup,
+ home,tx:transactions,goals,more,guide,calendar,assistant,analytics:insights,history:reviewHistory,settings,backup,
  balance,budget,plan,reserve,cushion,goal,review,forecast,purchase,loans:q=>debtCard(q)
 });
 const trail=[];
@@ -44,11 +46,19 @@ function goBack(){
 }
 function navigate(action,key,el){
  if(action==='back'){goBack();return true;}
+ if(action==='moreRows'){
+  const start=visibleRows;
+  visibleRows+=batchSize;
+  el.insertAdjacentHTML('beforebegin',records(start));
+  el.remove();
+  return true;
+ }
  if(action!=='tab'&&action!=='open')return false;
+ if(key==='tx'&&action==='open'){filter='all';search='';visibleRows=batchSize;}
  if(action==='tab')trail.length=0;
- else trail.push({tab,selection,y:window.scrollY});
+ else if(key!==tab)trail.push({tab,selection,y:window.scrollY});
  tab=key;selection=el.dataset.key||'';
- if(tab==='calendar'&&selection){selected=selection;month=selection.slice(0,7);}
+ if(tab==='calendar'){selected=selection||today();month=selected.slice(0,7);}
  render();window.scrollTo(0,0);
  return true;
 }
@@ -57,12 +67,50 @@ function render(q=M.dashboard(s)){
  const active=nav.some(([k])=>k===tab)?tab:
   ['goal','reserve','cushion','plan'].includes(tab)?'goals':['balance','budget'].includes(tab)?'home':'more';
  const heading=trail.length?`<button class="back" data-act="back">${icon('back')}Назад</button>`:
-  '<h1>Баланс<b>.</b></h1>';
+  '<h1>баланс</h1>';
  const bar=nav.map(([key,title])=>`<button data-act="tab" data-id="${key}" ${key===active?'class="active" aria-current="page"':''}>${icon(key)}${title}</button>`).join('');
- app.innerHTML=`<header>${heading}<small>${F.parse(q.date).toLocaleDateString('ru-RU',{weekday:'short',day:'numeric',month:'long'})}</small></header>
+ const shortcut=(screen,title)=>`<button class="plain" data-act="open" data-id="${screen}" title="${title}" aria-label="${title}">${icon(screen)}</button>`;
+ const stamp=F.parse(q.date).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+ app.innerHTML=`<header>${heading}
+ <nav aria-label="Основные разделы">${bar}</nav>
+ <div class="tools"><button class="plain date-link" data-act="open" data-id="calendar" data-key="${q.date}" aria-label="Календарь платежей, ${stamp}">${icon('calendar')}${stamp}</button>
+ ${shortcut('guide','Как пользоваться')}${shortcut('settings','Настройки')}</div></header>
  <div id="status" role="status" ${showStorageStatus()?'':'hidden'}>${esc(storage)}</div>
- <main class="screen-${tab}">${screens()[tab](q)}</main><nav aria-label="Основные разделы">${bar}</nav>`;
+ <main class="screen-${tab}">${screens()[tab](q)}</main>`;
  window.BalansPush?.paint();
+}
+function guide(q){
+ const topics=[
+  ['Начать учёт','settings','Настройки',[
+   'Укажите свободные деньги и подушку на начало учёта. Резерв входит в свободные деньги.',
+   'Проверьте общий остаток и сохраните настройки. Доходы из истории повторно добавлять не нужно.']],
+  ['Записать покупку или доход','tx','Операции',[
+   'Нажмите «Добавить» и выберите расход или доход.',
+   'Введите сумму. Для покупки укажите категорию. Дата, название и комментарий находятся в «Дополнительно».',
+   'Сохраните операцию. Для исправления нажмите на запись в истории.']],
+  ['Запланировать платёж или зарплату','calendar','Календарь',[
+   'Выберите день в календаре и нажмите «Платёж» или «Зарплата».',
+   'Укажите сумму и сохраните событие. Будущий доход появится только в прогнозе.',
+   'После получения зарплаты нажмите «Записать поступление». Если доход уже в истории, выберите его в поле «Связь с операцией».']],
+  ['Проверить бюджет на сегодня','budget','Дневной бюджет',[
+   'Посмотрите план на день. Он учитывает остаток и календарь ближайших 30 дней.',
+   'Сверьте расходы и распределённые средства. Если доступно 0 ₽, откройте предложенный раздел для проверки.']],
+  ['Использовать резерв','reserve','Оперативный резерв',[
+   'Чтобы отложить деньги, при подведении итогов направьте часть экономии в резерв.',
+   'Нажмите «Использовать», чтобы записать покупку один раз. «Высвободить» снимает отметку резерва без расхода.']],
+  ['Пополнить цель','goals','Цели',[
+   'Создайте цель и выберите способ накопления.',
+   'Откройте цель, нажмите «Пополнить» и укажите фактическую сумму. Перевод в банке выполняется отдельно.']],
+  ['Подвести итоги дня','review','Итоги дня',[
+   'В 20:00 сверьте план и траты. Примите рекомендацию, измените суммы или отложите решение.',
+   'Если вы что-то купили позже, заново проверьте итоги. Подтверждение заменит прежнее распределение.']],
+  ['Перенести данные','backup','Резервное копирование',[
+   'Скачайте копию перед сменой телефона или очисткой данных сайта. Храните файл в надёжном месте.',
+   'На новом устройстве выберите файл и подтвердите замену данных. Для обычного обновления импорт не нужен.']]
+ ];
+ return `<h2>Как пользоваться</h2><section class="card">${topics.map(([title,screen,action,steps])=>`
+ <details class="topic"><summary>${title}</summary><ol>${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol>
+ ${jump(screen,action,screen==='review'?q.date:'','text-action')}</details>`).join('')}</section>`;
 }
 function more(){
  return `<h2>Ещё</h2><section class="card menu">
@@ -72,16 +120,22 @@ function more(){
  ${linkRow('forecast','Прогноз бюджета')}
  ${linkRow('purchase','Оценка покупки')}
  ${linkRow('loans','Займы')}</section>
- <section class="card menu">${linkRow('settings','Настройки')}${linkRow('backup','Резервное копирование','archive')}</section>`;
+ <section class="card menu">${linkRow('guide','Как пользоваться')}${linkRow('settings','Настройки')}${linkRow('backup','Резервное копирование','archive')}</section>`;
 }
 function nextEvent(q){
  const payment=q.nextBill,pay=M.salaries(s,q.date)[0];
  const income=pay&&(!payment||pay.date<payment.due);
  const event=income?pay:payment;
- if(!event)return linkRow('calendar','Нет событий','calendar','','Запланировать платёж или зарплату');
- const day=income?pay.date:payment.due;
+ const day=income?pay.date:payment?.due||q.date;
  const when=day===q.date?'Сегодня':day===F.add(q.date,1)?'Завтра':(day<q.date?'Просрочено · ':'')+date(day);
- return linkRow('calendar',event.title,'calendar',(income?'+':'−')+rub(event.amount),when+(income?' · Поступление':payment.debt?' · Возврат займа':' · Платёж'),day);
+ const label=income?'Поступление':payment?.debt?'Возврат займа':'Платёж';
+ const confirmAction=income?'salaryReceive':payment?.debt?'loanRepay':'pay';
+ return `<section class="event">
+ <button class="brief" data-act="open" data-id="calendar" data-key="${day}">
+ <span class="caption">Ближайшее событие ${icon('external')}</span>
+ ${event?`<span class="line"><span>${esc(event.title)}</span><b>${income?'+':'−'}${rub(event.amount)}</b></span><small>${when} · ${label}</small>`:'<span>Нет событий</span><small>Запланировать платёж или зарплату</small>'}
+ </button>
+ ${event&&day<=q.date?btn(confirmAction,income?'Записать поступление':payment.debt?'Записать возврат':'Записать оплату','text-action',event.id):''}</section>`;
 }
 function zeroBudgetAdvice(q,r){
  const p=q.forecast;
@@ -125,7 +179,7 @@ function tip(q){
  const r=M.summary(s,q.date,q.date,q);
  const [title,reason,action,screen,key]=advice(q,r);
  const evening=!q.daily&&screen!=='review'&&(r.requiresCorrection||(!r.old&&new Date().getHours()>=20));
- return `<section class="card tip ${q.state.color}"><div class="tip-title">${icon('assistant')}Помощник</div>
+ return `<section class="card tip ${q.state.color}"><div class="tip-title caption">Помощник ${icon('assistant')}</div>
  <h3>${esc(title)}</h3><div class="muted">${esc(reason)}</div>${jump(screen,action,key,'text-action')}
  ${evening?jump('review',r.requiresCorrection?'Сверить итоги дня':'Подвести итоги дня',q.date,'small'):''}</section>`;
 }
@@ -133,14 +187,29 @@ function addButton(){
  return `<button class="primary full add-op" data-act="addExpense">${icon('plus')}Добавить операцию</button>`;
 }
 function home(q){
- const cell=(screen,title,amount)=>`<button data-act="open" data-id="${screen}"><small>${title} ${icon('arrow')}</small><strong>${rub(amount)}</strong></button>`;
+ const card=(screen,title,amount,key='')=>`<button class="scene" data-act="open" data-id="${screen}" data-key="${key}">
+ <span class="caption">${title}</span><strong>${rub(amount)}</strong>${icon('external')}</button>`;
+ const e=F.evening(s,q.date,q);
+ const latest=s.tx.slice().sort(byNewest).slice(0,4);
  return `<section class="hero">
- ${cell('balance','Общий остаток',q.balance)}
- <div class="hero-pair">${cell('budget','Бюджет на сегодня',q.daily)}${cell('plan','Отложить сегодня',F.evening(s,q.date,q).total)}</div></section>
- <section class="card menu">${linkRow('reserve','Оперативный резерв','reserve',rub(q.reserve))}
- ${linkRow('goals','Всего накоплено','savings',rub(q.cushion+q.goalSaved),'','total')}</section>
- <h2 class="section-title">Ближайшее событие</h2><section class="card menu">${nextEvent(q)}</section>
- ${tip(q)}<div class="dock">${addButton()}</div>`;
+ <button class="total" data-act="open" data-id="balance">
+ <span class="caption">Общий остаток ${icon('external')}</span><strong>${rub(q.balance)}</strong>
+ </button>
+ ${addButton()}
+ <div class="scenes">
+ ${card('budget','Бюджет на сегодня',q.daily)}
+ ${card('reserve','Оперативный резерв',q.reserve)}
+ ${card('goals','Всего накоплено',q.cushion+q.goalSaved,'total')}
+ </div></section>
+ <div class="overview">
+ ${nextEvent(q)}
+ <section><button class="brief" data-act="open" data-id="plan">
+ <span class="caption">Отложить сегодня ${icon('external')}</span><strong>${rub(e.total)}</strong>
+ <small>${e.total?'По недельному плану':q.goals.length?'Взносов на сегодня нет':'Настроить план накоплений'}</small></button></section>
+ ${tip(q)}
+ </div>
+ ${latest.length?`<section class="recent"><div class="heading"><h2>Последние операции</h2>${jump('tx','Все операции','','text-action')}</div>
+ ${latest.map(x=>rowTx(x)).join('')}</section>`:''}`;
 }
 function balance(q){
  const warning=cushionWarning(q.balance,q.cushion);
@@ -170,19 +239,36 @@ function budget(q){
  ${jump('review','Итоги дня',q.date,'full')}${jump('forecast','Прогноз бюджета','','full')}</section>`;
 }
 
-function rowTx(x){
- const info=[date(x.date),x.title!==x.category?x.category:'',x.reserveUsed?'Из оперативного резерва':'',x.note].filter(Boolean).map(esc).join(' · ');
- return `<details class="record"><summary><span>${esc(x.title)}<small>${info}</small></span>
+const byNewest=(a,b)=>b.date.localeCompare(a.date)||b.created-a.created;
+function rowTx(x,grouped=false){
+ const info=[grouped?'':date(x.date),x.title!==x.category?x.category:'',x.reserveUsed?'Из оперативного резерва':'',x.note].filter(Boolean).map(esc).join(' · ');
+ return `<details class="record"><summary><span>${esc(x.title)}${info?`<small>${info}</small>`:''}</span>
  <b class="${x.kind==='income'?'positive':'negative'}">${x.kind==='income'?'+':'−'}${rub(x.amount)}</b>${icon('arrow')}</summary>
  <div class="row">${x.billId||x.loanId?'':btn('editTx','Изменить','small',x.id)}${btn('delTx','Удалить','small danger',x.id)}</div></details>`;
 }
-function records(){
- const rows=s.tx.filter(x=>(filter==='all'||x.kind===filter)&&[x.title,x.category,x.note].join(' ').toLowerCase().includes(search.toLowerCase()))
-  .sort((a,b)=>b.date.localeCompare(a.date)||b.created-a.created);
- return rows.map(rowTx).join('')||`<div class="empty">${s.tx.length?'Нет совпадений':'Пока нет операций'}</div>`;
+const batchSize=30;
+let visibleRows=batchSize;
+const searchable=value=>value.toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/gu,' ').trim();
+const dayLabel=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+function records(start=0){
+ const query=searchable(search);
+ const amount=/^[\d\s]+([.,]\d{1,2})?\s*₽?$/.test(query)?money(query.replace(/[\s₽]/gu,'')):null;
+ const rows=s.tx.filter(x=>{
+  if(filter!=='all'&&x.kind!==filter)return false;
+  if(!query||x.amount===amount)return true;
+  return searchable([x.title,x.category,x.note,x.date,x.date.split('-').reverse().join('.')].join(' ')).includes(query);
+ }).sort(byNewest);
+ if(!rows.length)return `<div class="empty">${s.tx.length?'Нет совпадений':'Пока нет операций'}</div>`;
+ const items=rows.slice(start,visibleRows).map((x,index)=>{
+  const i=start+index;
+  const label=i&&x.date===rows[i-1].date?'':`<h3 class="day-label">${dayLabel.format(F.parse(x.date))}</h3>`;
+  return label+rowTx(x,true);
+ }).join('');
+ const remaining=rows.length-visibleRows;
+ return items+(remaining>0?btn('moreRows',`Показать ещё · ${remaining}`,'full'):'');
 }
 function unusualExpenses(){
- const items=s.tx.filter(x=>x.kind==='expense'&&!x.billId&&!s.feedback[x.id]&&F.unusual(s,x));
+ const items=F.unusualExpenses(s).filter(x=>!s.feedback[x.id]);
  if(!items.length)return '';
  return `<details class="card"><summary>Необычные расходы · ${items.length}</summary>${items.map(x=>`
  <div class="listitem"><b>${esc(x.title)} · ${rub(x.amount)}</b><p>Сумма выше обычной для этой категории. Это разовая покупка?</p>
@@ -191,12 +277,14 @@ function unusualExpenses(){
 function transactions(q){
  const tx=s.tx.filter(x=>x.date.startsWith(q.date.slice(0,7)));
  const expenses=tx.filter(x=>x.kind==='expense'),total=F.sum(expenses.map(x=>x.amount));
- const groups=[...new Set(expenses.map(x=>x.category))].map(c=>[c,F.sum(expenses.filter(x=>x.category===c).map(x=>x.amount))]).sort((a,b)=>b[1]-a[1]);
+ const totals=new Map();
+ for(const x of expenses)totals.set(x.category,(totals.get(x.category)||0)+x.amount);
+ const groups=[...totals].sort((a,b)=>b[1]-a[1]);
  return `<div class="heading"><h2>Операции</h2>${btn('addExpense','＋ Добавить','primary small')}</div>
  <details class="card"><summary>За этот месяц</summary>
  ${moneyLine('Доходы',F.sum(tx.filter(x=>x.kind==='income').map(x=>x.amount)))}${moneyLine('Расходы',total)}
  ${groups.map(([c,n])=>`<div class="line"><small>${esc(c)}</small><b>${rub(n)}</b></div><div class="bar"><i style="width:${100*n/total}%"></i></div>`).join('')}</details>
- ${unusualExpenses()}<input type="search" id="search" aria-label="Поиск по операциям" placeholder="Поиск по операциям" value="${esc(search)}">
+ ${unusualExpenses()}<input type="search" id="search" aria-label="Поиск по операциям" placeholder="Название, категория, сумма или дата" value="${esc(search)}">
  <div class="row filters">${[['all','Все'],['expense','Расходы'],['income','Доходы']].map(([k,t])=>btn('filter',t,k===filter?'primary small':'small',k)).join('')}</div>
  <section class="card" id="records">${records()}</section>${btn('csv','Выгрузить операции','full')}`;
 }
