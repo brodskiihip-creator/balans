@@ -4,9 +4,10 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium,webkit}=require('playwright');
 const F=require('./finance.js'),M=require('./manager.js');
-const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.webmanifest':'application/manifest+json','.png':'image/png'};
+const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.webmanifest':'application/manifest+json','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2'};
 const server=http.createServer((req,res)=>{
- const file=req.url==='/balans/'?'index.html':req.url.match(/^\/balans\/([\w.-]+)$/)?.[1];
+ const pathname=new URL(req.url,'http://localhost').pathname;
+ const file=pathname==='/balans/'?'index.html':pathname.match(/^\/balans\/((?:assets\/)?[\w.-]+)$/)?.[1];
  if(!file||!mime[path.extname(file)]||!fs.existsSync(path.join(__dirname,file)))return res.writeHead(404).end();
  res.writeHead(200,{'Content-Type':mime[path.extname(file)]});
  res.end(fs.readFileSync(path.join(__dirname,file)));
@@ -33,7 +34,7 @@ async function run(browser){
  const button=(act,key)=>loc(`[data-act="${act}"]${key?'[data-id="'+key+'"]':''}`);
  const click=(act,key)=>button(act,key).click();
  const tab=k=>click('tab',k),open=k=>click('open',k);
- const more=async k=>{await tab('more');await open(k)};
+ const more=async k=>{await tab('more');await loc('.screen-more [data-id="'+k+'"]').click()};
  const field=name=>loc('#modal [name="'+name+'"]');
  const fill=(name,value)=>field(name).fill(value);
  async function submit(){
@@ -54,6 +55,36 @@ async function run(browser){
  await page.goto(`http://127.0.0.1:${server.address().port}/balans/`);
  await loc('nav').waitFor();
  assert.deepEqual(await page.locator('nav button').allTextContents(),['Главная','Операции','Цели','Ещё']);
+ const history=fixture();
+ history.bills[0].due=day;
+ history.tx.push(...Array.from({length:29},(_,i)=>({...history.tx[0],id:'extra'+i,date:day,created:10+i,
+  category:i%2?'Транспорт':'Здоровье',amount:i?100:123450})));
+ await importData(history);
+ assert.equal(await page.locator('.recent .record').count(),4);
+ await loc('.recent .text-action').click();
+ assert.equal(await page.locator('#records .record').count(),30);
+ await loc('#records summary').click();await click('moreRows');
+ assert.equal(await page.locator('#records .record').count(),33);
+ assert.equal(await page.locator('#records details[open]').count(),1);
+ for(const query of ['01.04.2026','1 234,50 ₽']){
+  await loc('#search').fill(query);assert.equal(await page.locator('#records .record').count(),1);
+ }
+ await tab('home');await loc('.recent .text-action').click();assert.equal(await loc('#search').inputValue(),'');
+ await click('addExpense');await loc('[data-category="Транспорт"]').click();
+ assert.equal(await field('category').inputValue(),'Транспорт');
+ await loc('[name=kind][value=income]').check();assert.equal(await loc('.quick').isVisible(),false);
+ await loc('[data-close]').click();
+ await open('guide');await loc('.topic summary').click();
+ await loc('.topic [data-id=settings]').click();await loc('#settings-form').waitFor();
+ await loc('.date-link').click();await click('day',F.add(day,2));
+ for(const [action,key] of [['addBill','due'],['salaryAdd','date']]){
+  await click(action);assert.equal(await field(key).inputValue(),F.add(day,2));await loc('[data-close]').click();
+ }
+ await tab('home');assert.deepEqual((await saved()).tx,history.tx);
+ await loc('.event [data-act=pay]').click();
+ assert.equal((await saved()).tx.filter(x=>x.billId==='bill').length,1);
+ assert.equal(await page.locator('.event [data-act=pay]').count(),0);
+ console.log('OK Быстрые категории, календарь и оплата с главной, подсказки, страницы истории и поиск по сумме и дате');
  const old=fixture();
  await importData(old);
  const loaded=await saved();
@@ -137,7 +168,7 @@ async function run(browser){
  assert.equal((await saved()).tx.at(-1).kind,'income');
  console.log('OK Доходы, расходы, динамический бюджет, редактирование, поиск, фильтры и необычная покупка');
  await more('calendar');await click('salaryAdd');await fill('date',F.add(day,1));await fill('amount','850');await submit();
- await tab('home');await open('calendar');await click('salaryReceive');
+ await tab('home');await loc('.event .brief').click();await click('salaryReceive');
  await field('linked').selectOption({index:1});await submit();assert.equal((await saved()).tx.length,old.tx.length+1);
  await click('reserve','bill');await fill('amount','750');await submit();await click('pay','bill');
  assert.equal((await saved()).bills.length,2);
@@ -188,7 +219,7 @@ async function run(browser){
   await tab('home');
   assert.ok(await page.evaluate(()=>document.querySelector('.add-op').getBoundingClientRect().bottom<=document.querySelector('nav').getBoundingClientRect().top),'Кнопка добавления на ширине '+width);
   for(const key of ['home','goals','tx','more']){await tab(key);await fits()}
-  for(const key of ['calendar','analytics','assistant','forecast','purchase','loans','settings','backup']){
+  for(const key of ['calendar','analytics','assistant','forecast','purchase','loans','settings','backup','guide']){
    await more(key);await fits();
   }
  }

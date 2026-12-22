@@ -1,12 +1,21 @@
 importScripts('./finance.js','./manager.js');
 const PREFIX='balans-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v4.1';
-const FILES=['./','./index.html','./style.css','./finance.js','./manager.js','./manager-view.js','./views.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
+const CACHE=PREFIX+'v4.2';
+const FILES=['./','./index.html','./style.css','./finance.js','./manager.js','./manager-view.js','./views.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./assets/overview.webp','./assets/manrope.woff2'];
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
-  const files=FILES.map(file=>new Request(new URL(file,self.registration.scope),{cache:'reload'}));
-  await cache.addAll(files);
+  // A new release may reach CDN nodes at different times. Fetch the new
+  // revision and cache it at the stable URLs used by installed shortcuts.
+  await Promise.all(FILES.map(async file=>{
+   const url=new URL(file,self.registration.scope);
+   const request=new URL(url);
+   request.searchParams.set('v','4.2');
+   const response=await fetch(request,{cache:'reload'});
+   if(!response.ok)throw Error('Missing asset: '+file);
+   if(file==='./app.js'&&!(await response.clone().text()).includes("APP_VERSION='4.2'"))throw Error('Stale application');
+   await cache.put(url,response);
+  }));
   await self.skipWaiting();
  })());
 });

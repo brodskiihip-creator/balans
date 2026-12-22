@@ -472,7 +472,7 @@ function analytics(s,t=F.day()){
  return {week:period(F.week(t)),month:period(t.slice(0,8)+'01'),habits:habitual,
   funded:F.sum(m.reviews.filter(x=>x.status==='accepted').flatMap(x=>x.goals.map(g=>g.amount))),
   trend:records.slice(-14),error:errors.length?mean(errors):null,predictions:errors.length,
-  unusual:s.tx.filter(x=>x.kind==='expense'&&!x.billId&&!x.loanId&&F.unusual(s,x)).length,
+  unusual:F.unusualExpenses(s).filter(x=>!x.loanId).length,
   recurring:s.bills.filter(b=>b.monthly&&!b.paid).length,
   completedGoals:s.goals.filter(g=>g.target&&g.saved>=g.target).length,
   goalCount:s.goals.length};

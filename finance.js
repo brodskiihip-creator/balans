@@ -136,5 +136,26 @@ function forecast(s,t=day()){
  })).filter(row=>row.estimate>0).sort((a,b)=>b.estimate-a.estimate);
 }
 function unusual(s,x){let a=s.tx.filter(y=>y.id!==x.id&&y.kind==='expense'&&!y.billId&&y.category===x.category&&s.feedback[y.id]!=='разовый').map(y=>y.amount).sort((a,b)=>a-b);let m=a[Math.floor(a.length/2)]||0;return a.length>=3&&x.amount>Math.max(2*m,m+100000);}
-const api={day,parse,add,period,end,start,days,week,nextMonth,sum,empty,snapshot,evening,forecast,unusual,livingEstimate,billTarget,budgetExpense,isOrdinaryExpense};if(typeof module!=='undefined')module.exports=api;else root.Finance=api;
+// Sort once per category. Each comparison excludes the current purchase,
+// including when multiple purchases have the same amount.
+function unusualExpenses(s){
+ const category=new Map();
+ for(const x of s.tx){
+  if(x.kind!=='expense'||x.billId||s.feedback[x.id]==='разовый')continue;
+  if(!category.has(x.category))category.set(x.category,[]);
+  category.get(x.category).push(x.amount);
+ }
+ for(const values of category.values())values.sort((a,b)=>a-b);
+ return s.tx.filter(x=>{
+  if(x.kind!=='expense'||x.billId)return false;
+  const values=category.get(x.category)||[];
+  const included=s.feedback[x.id]!=='разовый';
+  const size=values.length-Number(included);
+  if(size<3)return false;
+  const mid=Math.floor(size/2);
+  const median=values[included&&x.amount<=values[mid]?mid+1:mid];
+  return x.amount>Math.max(2*median,median+100000);
+ });
+}
+const api={unusualExpenses,day,parse,add,period,end,start,days,week,nextMonth,sum,empty,snapshot,evening,forecast,unusual,livingEstimate,billTarget,budgetExpense,isOrdinaryExpense};if(typeof module!=='undefined')module.exports=api;else root.Finance=api;
 })(globalThis);

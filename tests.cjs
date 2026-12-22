@@ -86,4 +86,15 @@ test('Автоматический перерасчёт накоплений н�
  assert.ok(after.goalPlan<before.goalPlan);
  assert.equal(after.daily,before.daily-10000);
 });
+test('Пакетная проверка необычных покупок совпадает с проверкой каждой записи',()=>{
+ const s=fresh();
+ for(let i=0;i<80;i++){
+  const id='id'+i;
+  s.tx.push({id,category:i%2?'Продукты':'Транспорт',kind:i%13?'expense':'income',
+   billId:i%7?null:'bill',amount:[5000,350000,5000,120000,1000][i%5]});
+  if(i%11===0)s.feedback[id]='разовый';
+  if(i%9===1)s.feedback[id]='обычный';
+  assert.deepEqual(F.unusualExpenses(s),s.tx.filter(x=>x.kind==='expense'&&!x.billId&&F.unusual(s,x)));
+ }
+});
 console.log('Всего '+n+' проверок пройдено');
