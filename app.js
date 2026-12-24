@@ -1,7 +1,7 @@
 'use strict';
-const APP_VERSION='4.2';
+const APP_VERSION='5.0';
 const F=Finance,M=BalansManager,$=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
-const cats=['Продукты','Транспорт','Жильё','Кафе и развлечения','Бытовые покупки','Здоровье','Подписки','Покупки','Обязательные платежи','Прочее'];
+const cats=['Продукты','Транспорт','Жильё','Кафе и развлечения','Бытовые покупки','Здоровье','Подписки','СИГИ','Покупки','Обязательные платежи','Прочее'];
 const id=()=>crypto.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const currency=digits=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB',minimumFractionDigits:digits,maximumFractionDigits:2});
@@ -97,15 +97,22 @@ function save(){
  persistCopy(JSON.parse(JSON.stringify(s)),baseRevision);
  if(!persistAsked)requestPersistence();
 }
+function stage(){
+ const h=new Date().getHours();
+ return h>=20?20:h>=13?13:h>=7?7:0;
+}
+function observePlan(q){
+ return M.capture(M.observe(s,q),q,stage(),advice);
+}
 function changed(){
  const q=M.dashboard(s);
- s=M.observe(s,q);
+ s=observePlan(q);
  save();
  render(q);
 }
 function refresh(show=true){
  const q=M.dashboard(s);
- const next=M.observe(s,q);
+ const next=observePlan(q);
  if(next!==s){s=next;save();}
  if(show)render(q);
 }
@@ -213,8 +220,14 @@ function goalForm(old){const modes=[['deadline','К определённой д�
 function download(name,data,type){let url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 function csv(){let cell=v=>'"'+String(v??'').replace(/"/g,'""')+'"';download('Баланс-операции.csv','\ufeff'+[['Дата','Тип','Название','Категория','Сумма','Комментарий'],...s.tx.map(x=>[x.date,x.kind==='income'?'Доход':'Расход',x.title,x.category,(x.amount/100).toFixed(2).replace('.',','),x.note])].map(r=>r.map(cell).join(';')).join('\r\n'),'text/csv;charset=utf-8')}
 function validBackup(o){const int=n=>Number.isSafeInteger(n),nn=n=>int(n)&&n>=0,dt=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&F.day(F.parse(d))===d,st=x=>typeof x==='string',unique=a=>new Set(a.map(x=>x.id)).size===a.length;return o?.version===2&&o.settings&&int(o.settings.opening)&&nn(o.settings.safety)&&(o.settings.weeklyLiving==null||nn(o.settings.weeklyLiving))&&['auto','light','dark'].includes(o.settings.theme)&&Array.isArray(o.tx)&&unique(o.tx)&&o.tx.every(x=>st(x.id)&&st(x.title)&&st(x.category)&&st(x.note)&&['income','expense'].includes(x.kind)&&nn(x.amount)&&x.amount>0&&dt(x.date)&&int(x.created))&&Array.isArray(o.bills)&&unique(o.bills)&&o.bills.every(b=>st(b.id)&&st(b.title)&&nn(b.amount)&&b.amount>0&&nn(b.reserved)&&b.reserved<=b.amount&&dt(b.due)&&int(b.anchor)&&b.anchor>=1&&b.anchor<=31&&typeof b.paid==='boolean'&&typeof b.monthly==='boolean'&&typeof b.split==='boolean')&&Array.isArray(o.goals)&&unique(o.goals)&&o.goals.every(g=>st(g.id)&&st(g.title)&&nn(g.target)&&nn(g.saved)&&(!g.target||g.saved<=g.target)&&nn(g.weekly)&&(g.mode===undefined||['manual','deadline','fast','open'].includes(g.mode))&&(g.mode!=='deadline'||(g.target>0&&dt(g.deadline)))&&(g.mode!=='fast'||g.target>0)&&(g.mode!=='open'||g.target===0)&&[1,2,3].includes(g.priority)&&(!g.deadline||dt(g.deadline))&&Array.isArray(g.history)&&g.history.every(h=>int(h.amount)&&dt(h.date)))&&o.feedback&&typeof o.feedback==='object'&&!Array.isArray(o.feedback)&&M.valid(o)}
-app.addEventListener('click',e=>{let el=e.target.closest('button[data-act]');if(!el)return;let a=el.dataset.act,k=el.dataset.id;if(navigate(a,k,el)||manageAction(a,k))return;let b=s.bills.find(x=>x.id===k),g=s.goals.find(x=>x.id===k),x=s.tx.find(x=>x.id===k);switch(a){case'eveningConfirm':{let e=F.evening(s,today(),M.dashboard(s));if(!e.total)break;let lines=e.goals.filter(g=>g.recommended>0).map(g=>g.title+': '+rub(g.recommended)).join('\n');if(confirm('Подтвердите только после фактического перевода денег в банке:\n'+lines+'\nИтого: '+rub(e.total))){let fresh=F.evening(s,today(),M.dashboard(s));if(fresh.date!==e.date||JSON.stringify(fresh.goals)!==JSON.stringify(e.goals)){alert('Расчёт изменился. Проверьте суммы ещё раз.');render();break}for(let item of e.goals){if(!item.recommended)continue;let goal=s.goals.find(g=>g.id===item.id);goal.saved+=item.recommended;goal.history.push({date:e.date,amount:item.recommended});}changed()}break}case'addExpense':txForm(null,'expense');break;case'editTx':txForm(x,x.kind);break;case'delTx':if(confirm('Удалить операцию?')){if(x.loanId&&x.kind==='income'){if(s.tx.some(row=>row.loanId===x.loanId&&row.kind==='expense')){alert('Сначала удалите операции возврата этого займа.');break}updateManager({loans:M.data(s).loans.filter(loan=>loan.id!==x.loanId)});}if(x.billId){let old=s.bills.find(b=>b.id===x.billId),next=s.bills.find(b=>b.previous===x.billId);if(next&&(next.paid||next.reserved)){alert('Нельзя отменить: следующий платёж уже оплачен или зарезервирован.');break}if(old){old.paid=false;old.reserved=x.oldReserve||0;}s.bills=s.bills.filter(b=>b.previous!==x.billId)}s.tx=s.tx.filter(y=>y.id!==k);delete s.feedback[k];changed()}break;case'addBill':billForm(null);break;case'editBill':billForm(b);break;case'delBill':if(confirm('Удалить платёж и освободить резерв?')){s.bills=s.bills.filter(y=>y.id!==k);changed()}break;case'reserve':form('Подтвердить резерв',amt('amount','Всего отложено, ₽',b.reserved)+`<small>Плановый резерв уже учитывается в доступном бюджете. Подтверждение не вычитает деньги повторно.</small>`,v=>{let n=nonnegative(v.amount);if(n>b.amount)throw Error('Резерв больше платежа');b.reserved=n});break;case'pay':if(confirm('Записать оплату '+rub(b.amount)+'?')){s.tx.push({id:id(),kind:'expense',amount:b.amount,title:b.title,category:'Обязательные платежи',date:today(),note:'Оплата по календарю',created:Date.now(),billId:b.id,oldReserve:b.reserved,budgetCovered:M.dashboard(s).bills.find(row=>row.id===b.id)?.target??b.reserved});b.paid=true;b.reserved=0;if(b.monthly)s.bills.push({...b,id:id(),due:F.nextMonth(b.due,b.anchor),paid:false,reserved:0,previous:b.id});changed()}break;case'addGoal':goalForm(null);break;case'editGoal':goalForm(g);break;case'delGoal':if(confirm('Удалить цель и вернуть накопленные деньги в свободный остаток?')){s.goals=s.goals.filter(y=>y.id!==k);changed();if(tab==='goal')goBack()}break;case'topup':case'withdraw':form(a==='topup'?'Пополнить цель':'Вернуть из цели',amt('amount','Сумма, ₽',a==='topup'?(M.dashboard(s).goals.find(y=>y.id===k).allocation||''):'')+`<small>Перевод внутри бюджета, не расход.</small>`,v=>{let n=positive(v.amount),q=M.dashboard(s);if(a==='withdraw'&&n>g.saved)throw Error('Недостаточно накоплений');if(a==='topup'&&n>Math.min(q.maximum,q.free-q.reserve))throw Error('Проверьте свободные деньги сверх оперативного резерва и обязательных платежей.');if(a==='topup'&&g.target&&g.saved+n>g.target)throw Error('Сумма превышает цель');n*=a==='withdraw'?-1:1;g.saved+=n;g.history.push({date:today(),amount:n})});break;case'feedbackOnce':case'feedbackNormal':s.feedback[k]=a==='feedbackOnce'?'разовый':'обычный';changed();break;case'filter':filter=k;visibleRows=batchSize;render();break;case'day':selected=k;render();break;case'prev':case'next':{let d=F.parse(month+'-01');d.setMonth(d.getMonth()+(a==='next'?1:-1));month=F.day(d).slice(0,7);selected=month+'-01';render();break}case'persist':requestPersistence();break;case'backup':download('Баланс-копия-'+today()+'.json',JSON.stringify(s,null,2),'application/json');break;case'csv':csv();break;case'reset':if(confirm('Удалить всю финансовую историю? Это действие нельзя отменить без резервной копии.')){s=F.empty();changed()}break}});
+app.addEventListener('click',e=>{let el=e.target.closest('button[data-act]');if(!el)return;let a=el.dataset.act,k=el.dataset.id;if(navigate(a,k,el)||manageAction(a,k))return;let b=s.bills.find(x=>x.id===k),g=s.goals.find(x=>x.id===k),x=s.tx.find(x=>x.id===k);switch(a){case'eveningConfirm':{let e=M.analyst.weekPlan(s,M.dashboard(s));if(!e.total)break;let lines=e.goals.filter(g=>g.recommended>0).map(g=>g.title+': '+rub(g.recommended)).join('\n');if(confirm('Подтвердите только после фактического перевода денег в банке:\n'+lines+'\nИтого: '+rub(e.total))){let fresh=M.analyst.weekPlan(s,M.dashboard(s));if(fresh.date!==e.date||JSON.stringify(fresh.goals)!==JSON.stringify(e.goals)){alert('Расчёт изменился. Проверьте суммы ещё раз.');render();break}for(let item of e.goals){if(!item.recommended)continue;let goal=s.goals.find(g=>g.id===item.id);goal.saved+=item.recommended;goal.history.push({date:e.date,amount:item.recommended});}changed()}break}case'addExpense':txForm(null,'expense');break;case'editTx':txForm(x,x.kind);break;case'delTx':if(confirm('Удалить операцию?')){if(x.loanId&&x.kind==='income'){if(s.tx.some(row=>row.loanId===x.loanId&&row.kind==='expense')){alert('Сначала удалите операции возврата этого займа.');break}updateManager({loans:M.data(s).loans.filter(loan=>loan.id!==x.loanId)});}if(x.billId){let old=s.bills.find(b=>b.id===x.billId),next=s.bills.find(b=>b.previous===x.billId);if(next&&(next.paid||next.reserved)){alert('Нельзя отменить: следующий платёж уже оплачен или зарезервирован.');break}if(old){old.paid=false;old.reserved=x.oldReserve||0;}s.bills=s.bills.filter(b=>b.previous!==x.billId)}s.tx=s.tx.filter(y=>y.id!==k);delete s.feedback[k];changed()}break;case'addBill':billForm(null);break;case'editBill':billForm(b);break;case'delBill':if(confirm('Удалить платёж и освободить резерв?')){s.bills=s.bills.filter(y=>y.id!==k);changed()}break;case'reserve':form('Подтвердить резерв',amt('amount','Всего отложено, ₽',b.reserved)+`<small>Плановый резерв уже учитывается в доступном бюджете. Подтверждение не вычитает деньги повторно.</small>`,v=>{let n=nonnegative(v.amount);if(n>b.amount)throw Error('Резерв больше платежа');b.reserved=n});break;case'pay':if(confirm('Записать оплату '+rub(b.amount)+'?')){s.tx.push({id:id(),kind:'expense',amount:b.amount,title:b.title,category:'Обязательные платежи',date:today(),note:'Оплата по календарю',created:Date.now(),billId:b.id,oldReserve:b.reserved,budgetCovered:M.dashboard(s).bills.find(row=>row.id===b.id)?.target??b.reserved});b.paid=true;b.reserved=0;if(b.monthly)s.bills.push({...b,id:id(),due:F.nextMonth(b.due,b.anchor),paid:false,reserved:0,previous:b.id});changed()}break;case'addGoal':goalForm(null);break;case'editGoal':goalForm(g);break;case'delGoal':if(confirm('Удалить цель и вернуть накопленные деньги в свободный остаток?')){s.goals=s.goals.filter(y=>y.id!==k);changed();if(tab==='goal')goBack()}break;case'topup':case'withdraw':form(a==='topup'?'Пополнить цель':'Вернуть из цели',amt('amount','Сумма, ₽',a==='topup'?(M.dashboard(s).goals.find(y=>y.id===k).allocation||''):'')+`<small>Перевод внутри бюджета, не расход.</small>`,v=>{let n=positive(v.amount),q=M.dashboard(s);if(a==='withdraw'&&n>g.saved)throw Error('Недостаточно накоплений');if(a==='topup'&&n>Math.min(q.maximum,q.free-q.reserve))throw Error('Проверьте свободные деньги сверх оперативного резерва и обязательных платежей.');if(a==='topup'&&g.target&&g.saved+n>g.target)throw Error('Сумма превышает цель');n*=a==='withdraw'?-1:1;g.saved+=n;g.history.push({date:today(),amount:n})});break;case'feedbackOnce':case'feedbackNormal':s.feedback[k]=a==='feedbackOnce'?'разовый':'обычный';changed();break;case'filter':filter=k;visibleRows=batchSize;render();break;case'day':selected=k;render();break;case'prev':case'next':{let d=F.parse(month+'-01');d.setMonth(d.getMonth()+(a==='next'?1:-1));month=F.day(d).slice(0,7);selected=month+'-01';render();break}case'persist':requestPersistence();break;case'backup':download('Баланс-копия-'+today()+'.json',JSON.stringify(s,null,2),'application/json');break;case'csv':csv();break;case'reset':if(confirm('Удалить всю финансовую историю? Это действие нельзя отменить без резервной копии.')){s=F.empty();changed()}break}});
 app.addEventListener('submit',e=>{
+ if(e.target.id==='scenario-form'){
+  e.preventDefault();
+  try{$('#simulation').innerHTML=simulate(Object.fromEntries(new FormData(e.target)))}
+  catch(err){$('#simulation').textContent=err.message}
+  return;
+ }
  if(e.target.id==='purchase-form'){
   e.preventDefault();
   try{$('#estimate').innerHTML=estimatePurchase(Object.fromEntries(new FormData(e.target)))}
@@ -237,6 +250,10 @@ app.addEventListener('submit',e=>{
 });
 app.addEventListener('input',e=>{
  const field=e.target;
+ if(field.form?.id==='scenario-form'){
+  $('#simulation').textContent='';
+  if(field.name==='type')scenarioFields(field.form);
+ }
  if(field.form?.id==='settings-form'&&['freeOpening','safety'].includes(field.name))previewOpening(field.form);
  if(field.form?.id==='purchase-form')$('#estimate').textContent='';
  if(field.id==='search'){search=field.value;visibleRows=batchSize;$('#records').innerHTML=records()}
@@ -262,15 +279,15 @@ async function init(){
 init();
 matchMedia('(prefers-color-scheme: light)').addEventListener?.('change',theme);
 
-// Refresh the local-date recommendation when returning to the app or crossing 20:00.
+// Refresh the local-date recommendation when returning to the app or crossing a daily checkpoint.
 let eveningStamp='', pendingRefresh=false;
 function checkEvening(){
  if(!app.querySelector('nav')||document.hidden)return;
- const stamp=today()+'-'+(new Date().getHours()>=20);
+ const stamp=today()+'-'+stage();
  if(stamp===eveningStamp)return;
  eveningStamp=stamp;
  pendingRefresh=modal.open;
- refresh(!pendingRefresh&&!['settings','tx','purchase','backup'].includes(tab));
+ refresh(!pendingRefresh&&!['settings','tx','purchase','backup','scenarios'].includes(tab));
 }
 modal.addEventListener('close',()=>{if(pendingRefresh){pendingRefresh=false;refresh();}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){eveningStamp='';checkEvening()}});window.addEventListener('pageshow',checkEvening);setInterval(checkEvening,30000);

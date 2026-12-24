@@ -214,6 +214,42 @@ async function run(browser){
  const file=await exported;
  assert.deepEqual(JSON.parse(fs.readFileSync(await file.path(),'utf8')),await saved());
  console.log('OK Настройки, история рекомендаций, использование и высвобождение резерва, экспорт');
+ const story=fixture();
+ story.manager={...M.empty(),salaries:[{id:'p',title:'Зарплата',date:F.add(day,3),amount:1500000}]};
+ await page.clock.setFixedTime(new Date(day+'T07:00:00+03:00'));
+ await importData(story);
+ assert.equal((await saved()).manager.plans[0].hour,7);
+ await click('addExpense');await fill('amount','110');await field('category').selectOption('СИГИ');await submit();
+ assert.equal((await saved()).tx.at(-1).category,'СИГИ');
+ await tab('tx');await loc('#search').fill('сиги');assert.equal(await page.locator('#records details').count(),1);
+ await loc('#records summary').click();await click('editTx');assert.equal(await field('category').inputValue(),'СИГИ');
+ await fill('amount','120');await submit();
+ await tab('home');await loc('.analyst-open').click();
+ assert.match(await loc('main').innerText(),/Утренний план/);
+ await page.clock.setFixedTime(new Date(day+'T13:00:00+03:00'));await page.evaluate(()=>checkEvening());
+ await loc('.screen-assistant').getByText(/Темп расходов/).waitFor();
+ const stateBefore=await saved();
+ assert.deepEqual(stateBefore.manager.plans.map(x=>x.hour),[7,13]);
+ for(const k of ['weekReport','monthReport','predictions','history','scenarios']){
+  await loc('.analyst-tabs [data-id="'+k+'"]').click();await fits();
+  assert.doesNotMatch(await loc('main').textContent(),/NaN|undefined|Infinity/);
+ }
+ for(const type of ['buy','income','delay','bridge','goal','cut']){
+  await loc('#scenario-form select[name=type]').selectOption(type);
+  if(['buy','income','cut'].includes(type))await loc('#scenario-form input[name=amount]').fill('300');
+  await loc('#scenario-form [type=submit]').click();
+  const result=await loc('#simulation').textContent();
+  assert.match(result,type==='goal'?/Сбалансированный/:/Доступно по дневному плану/);
+  assert.doesNotMatch(result,/NaN|undefined|Infinity/);
+  await fits();
+ }
+ assert.deepEqual(await saved(),stateBefore);
+ await page.clock.setFixedTime(new Date(day+'T20:01:00+03:00'));await tab('home');
+ await page.evaluate(()=>checkEvening());await loc('.analyst-open').click();
+ await loc('.screen-assistant').getByText(/Вечерний отчёт/).waitFor();
+ assert.deepEqual((await saved()).manager.plans.map(x=>x.hour),[7,13,20]);
+ assert.equal((await saved()).manager.reviews.length,0);
+ console.log('OK СИГИ, три этапа, отчёты, 6 сценариев без записи, сохранение исходных прогнозов');
  for(const width of [320,375,430]){
   await page.setViewportSize({width,height:width===320?568:800});
   await tab('home');
@@ -221,6 +257,9 @@ async function run(browser){
   for(const key of ['home','goals','tx','more']){await tab(key);await fits()}
   for(const key of ['calendar','analytics','assistant','forecast','purchase','loans','settings','backup','guide']){
    await more(key);await fits();
+   if(key==='assistant')for(const section of ['weekReport','monthReport','predictions','scenarios','history']){
+    await loc('.analyst-tabs [data-id="'+section+'"]').click();await fits();
+   }
   }
  }
  assert.deepEqual(errors,[]);

@@ -1,7 +1,7 @@
-importScripts('./finance.js','./manager.js');
+importScripts('./finance.js','./analyst.js','./manager.js');
 const PREFIX='balans-'+self.registration.scope+'-';
-const CACHE=PREFIX+'v4.2';
-const FILES=['./','./index.html','./style.css','./finance.js','./manager.js','./manager-view.js','./views.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./assets/overview.webp','./assets/manrope.woff2'];
+const CACHE=PREFIX+'v5.0';
+const FILES=['./','./index.html','./style.css','./finance.js','./analyst.js','./manager.js','./manager-view.js','./views.js','./analyst-view.js','./app.js','./push.js','./manifest.webmanifest','./icon-192.png','./icon-512.png','./assets/overview.webp','./assets/manrope.woff2'];
 self.addEventListener('install',event=>{
  event.waitUntil((async()=>{
   const cache=await caches.open(CACHE);
@@ -10,10 +10,10 @@ self.addEventListener('install',event=>{
   await Promise.all(FILES.map(async file=>{
    const url=new URL(file,self.registration.scope);
    const request=new URL(url);
-   request.searchParams.set('v','4.2');
+   request.searchParams.set('v','5.0');
    const response=await fetch(request,{cache:'reload'});
    if(!response.ok)throw Error('Missing asset: '+file);
-   if(file==='./app.js'&&!(await response.clone().text()).includes("APP_VERSION='4.2'"))throw Error('Stale application');
+   if(file==='./app.js'&&!(await response.clone().text()).includes("APP_VERSION='5.0'"))throw Error('Stale application');
    await cache.put(url,response);
   }));
   await self.skipWaiting();

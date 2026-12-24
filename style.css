@@ -278,3 +278,14 @@ body:has(dialog[open]){overflow:hidden}
  .scene:first-child strong{font-size:25px}
  .scene>.icon{width:17px;height:17px;top:7px;right:9px}
 }
+
+.analyst-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid var(--border);margin:0 0 22px}
+.analyst-tabs>*{min-height:44px;font-size:14px;display:grid;place-items:center}
+.analyst-tabs button{width:auto;padding:2px;color:var(--muted)}
+.analyst-tabs span{color:var(--ink);background:var(--soft)}
+.tip .analyst-open{display:flex;align-items:stretch;font-size:inherit;letter-spacing:normal}
+.tip strong,.tip .muted{display:block;text-align:left}
+.tip strong{font-size:16px;margin-bottom:5px;font-weight:560}
+.tip-title{display:flex;align-items:center}
+#simulation p,.screen-assistant p,.screen-predictions p{line-height:1.55}
+@media(min-width:730px){.analyst-tabs{grid-template-columns:repeat(6,1fr)}}
