@@ -69,7 +69,7 @@ function insights(q){
 }
 function reviewHistory(q){
  const history=M.data(s).reviews.filter(x=>x.status==='accepted').slice().reverse();
- return `<h2>История рекомендаций</h2> <section class="card"><div class="line"><h3>Распределение экономии</h3>${jump('review','Итоги сегодня',q.date)}</div>
+ return `<h2>История рекомендаций</h2>${recommendationHistory(q)} <section class="card"><div class="line"><h3>Распределение экономии</h3>${jump('review','Итоги сегодня',q.date)}</div>
  ${pendingReviewDates(q).map(d=>`<div class="listitem line"><small>${date(d)} ${F.parse(d).getFullYear()}</small>${jump('review','Подвести итоги',d)}</div>`).join('')}
  ${history.map(x=>{const r=M.summary(s,x.date,q.date,q);return `<div class="listitem"><div class="line"><b>${date(x.date)} ${F.parse(x.date).getFullYear()}</b><b>${rub(M.reviewTotal(x))}</b></div>
  ${r.requiresCorrection?'<p class="warn">Есть изменения для корректировки.</p>':''}<div class="row">${jump('review','Открыть',x.date)}${btn('reviewUndo','Отменить','small',x.date)}</div></div>`}).join('')||'<small>Распределения появятся после подтверждения вечерних итогов.</small>'}</section>`;

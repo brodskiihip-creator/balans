@@ -109,7 +109,7 @@ function snapshot(s,t=day(),options={}){
  const beforeGoalPlan=beforeSurplus===surplus?goalPlan:sum(fundGoals(requests,beforeSurplus,hasLivingEstimate,n,weekDays).map(g=>g.allocation));
  const allowance=Math.floor((beforeSpending-beforeGoalPlan)/n);
  const daily=Math.max(0,Math.min(available,allowance-todayBudgetSpent));
- return {balance,bills,billReserve,goalSaved,safety,goals,goalPlan,living,livingNeed,free:Math.max(0,available),shortage:Math.max(0,-available),daily,dailyAllowance:Math.max(0,allowance),days:n,start:start(t),end:end(t),spent:sum(tx.filter(x=>x.kind==='expense'&&x.date>=start(t)).map(x=>x.amount)),todaySpent,todayBudgetSpent};
+ return {todayOrdinary,balance,bills,billReserve,goalSaved,safety,goals,goalPlan,living,livingNeed,free:Math.max(0,available),shortage:Math.max(0,-available),daily,dailyAllowance:Math.max(0,allowance),days:n,start:start(t),end:end(t),spent:sum(tx.filter(x=>x.kind==='expense'&&x.date>=start(t)).map(x=>x.amount)),todaySpent,todayBudgetSpent};
 }
 function evening(s,t=day(),q=snapshot(s,t)){
  const remainingDays=7-days(week(t),t);
