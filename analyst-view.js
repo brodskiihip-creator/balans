@@ -19,23 +19,76 @@ function eveningAnalysis(q,r,settled){
  ${moneyLine('Обязательные расходы',a.mandatory)}
  ${settled?'':`<details><summary>Почему такое распределение</summary>${allocationReason(q,r)}
  ${moneyLine('Уже внесено по плану сегодня',b.already)}
- ${moneyLine('Остаток взноса по плану',b.plan)}
+
  <small>План и распределение используют одни и те же взносы. Суммы можно изменить до подтверждения.</small></details>`}
  ${tab==='review'&&r.date===q.date?moneyLine('Завтра, если больше не тратить',r.tomorrowBudget):''}`;
 }
+function sourceReport(q){
+ const h=q.history.sources;
+ return `<details class="card"><summary>Регулярные доходы · ${Income.statuses[h.status].toLocaleLowerCase('ru')}</summary>
+ <p>Оценка за последние 365 дней. Будущие поступления не увеличивают баланс. Нерегулярные, разовые и заёмные средства в оценку не входят.</p>
+ ${h.sources.map(x=>`<div class="listitem"><b>${esc(x.title)} · ${Income.statuses[x.status]}</b>
+ <p>${x.declared?Income.frequencies[x.declared]:x.interval?'Интервал по истории около '+x.interval+' дн.':'Интервал пока неизвестен'}. Получено выплат — ${x.count}, между первой и последней — ${x.span} дн.</p>
+ ${x.matched?`<p>Позже срока — ${x.late} из ${x.matched}. Средний сдвиг — ${x.shift>0?'+':''}${x.shift} дн. Разница с ожидаемой суммой в среднем — ${signedMoney(x.difference)}.</p>`:'<p>Сопоставленных плановых дат пока нет.</p>'}
+ ${x.pending?`<p>Ожидают подтверждения после срока — ${x.pending}.</p>`:''}
+ <small>${x.reasons.length?x.reasons.join(' · '):x.status==='stable'?'Сопоставлены минимум три выплаты за два цикла.':'Для подтверждения нужны минимум три выплаты за два цикла. Короткая история сама по себе не означает риск.'}</small></div>`).join('')||'<p>Укажите источник и периодичность в форме дохода или в календаре.</p>'}
+ <small>Задержкой в статистике считается любое опоздание. В оценке устойчивости учитываются повторные задержки более трёх дней, недоплаты свыше 20% и перерывы в графике.</small>
+ ${jump('calendar','К поступлениям','','text-action')}</details>`;
+}
+function reserveDetails(g,compact=false){
+ const coverage=g.coverage==null?'Пока нет оценки обычных трат.':`Покрытие — ${g.coverage.toLocaleString('ru-RU',{maximumFractionDigits:2})} дн. при ${rub(g.base)} в день.`;
+ return `${compact?'':moneyLine('В резерве',g.current)}${moneyLine(g.manual?'Ваш ориентир':'Рекомендуемый резерв',g.target)}
+ ${moneyLine('Не хватает до ориентира',g.need)}
+ <p>${coverage}</p>
+ <small>${g.manual?'Используется сумма из настроек. При значении 0 ориентир рассчитывается автоматически.':
+ g.base?`Базовый запас — 7 дней. ${g.factors.map(([reason,n])=>reason+' '+(n>0?'+':'')+n+' дн.').join(' ')} ${g.factors.length?'Итого '+g.duration+' дн., максимум 14.':'Поправок на риск нет.'} Ориентир меняется вместе с обычными расходами.`:
+ 'Укажите обычные траты в настройках или накопите историю. Без оценки автоматические взносы в резерв не предлагаются.'}</small>`;
+}
+function progressWeek(w){
+ return w.target?`<p>За неделю выполнено ${w.percent}% · ${rub(w.funded)} из ${rub(w.target)}. Осталось ${rub(w.left)}.</p>`:
+  '<p>Плановых взносов нет. Дополнительные накопления возможны при наличии свободных денег.</p>';
+}
+function fundingLabel(funding){
+ return funding?`<p class="muted">Из взносов в подушку и цели по плану — ${rub(funding.planned)}, сверх плана — ${rub(funding.extra)}.</p>`:'';
+}
 function allocationReason(q,r){
  const b=r.basis,a=r.suggestion;
- return `<p>${b.risk?'Есть риск нехватки. Деньги оставлены доступными, долгосрочные взносы приостановлены.':
-  b.uncertain?'Уточните даты доходов и долгов. Запас на расходы увеличен.':
-  b.stable?'Поступления регулярны. Можно увеличить взносы с учётом сроков и приоритетов.':
-  'Стабильность поступлений ещё не подтверждена. Часть экономии оставлена на расходы.'}</p>
- ${moneyLine(q.forecast.nextSalary?'Платежи до дохода с учётом резервов':'Платежи по прогнозу с учётом резервов',b.due)}
- ${moneyLine('Допустимо в накопления по прогнозу',b.capacity)}
- ${b.need==null?'':moneyLine('До ориентира резерва',b.need)}
- <small>Доля резерва зависит от нагрузки до дохода, регулярности поступлений и оставшейся цели. Взносы идут по приоритету, при равном приоритете — по ближайшему сроку.</small>
- <p>${a.reserve?`В резерв предлагается ${rub(a.reserve)}. Он остаётся доступным. `:''}
- ${a.cushion?`В подушку — ${rub(a.cushion)} с учётом её размера. `:''}
- На будущие расходы остаётся ${rub(a.future)}.</p>`;
+ const cap=Math.min(r.available,b.freeCapacity);
+ const block=b.risk?`При текущем прогнозе не хватает до ${rub(Math.max(b.gap,b.habitualGap))}. Средства оставлены доступными.`:
+ b.blockedDebt?'Сначала укажите дату возврата долга.':
+ !r.available?'Нет доступной экономии.':!cap?'Свободные деньги уже входят в оперативный резерв.':
+ !b.capacity?(!b.headroom?'В прогнозе нет запаса сверх плановых расходов.':'Вся доступная сумма направлена в резерв.'):'';
+ const rate=Math.floor(r.available*b.percent/100);
+ const reserveWhy=!b.guide.target?'Без оценки расходов автоматический ориентир не задан.':
+ !b.need?'Ориентир уже достигнут.':a.reserve===b.need?'Ограничение — остаток до ориентира.':
+ a.reserve===cap?'Ограничение — доступные средства вне резерва.':'Доля рассчитана по нагрузке на бюджет и регулярности доходов.';
+ function itemReason(x){
+  const planned=Math.min(x.amount,x.left);
+  const reason=!x.cap?'Цель уже достигнута.':block||
+   (x.amount===x.cap?'Это вся сумма до достижения цели.':
+    !x.amount?(x.cushion&&b.supplement?'Доля подушки после округления меньше копейки.':
+     `Доступные ${rub(b.capacity)} распределены между плановыми взносами, подушкой и предыдущими целями.`):
+    x.cushion?`План дня — ${rub(x.instalment)}. Уже есть ${rub(b.cushionBalance)} при ориентире ${rub(b.reference)}. Доля подушки — ${b.cushionPercent}% от ${rub(b.supplement)}. Остаток после выполнения личных целей может дополнить подушку.`:
+    `Приоритет ${x.priority} из 3, где 1 — высший. На план дня выделено ${rub(x.instalment)} из ${rub(x.request)}. После всех плановых взносов, подушки и предыдущих целей осталось ${rub(x.beforeExtra)}.`);
+  return `<div class="listitem"><b>${esc(x.title)} · ${rub(x.amount)}</b><p>${reason}</p>
+  ${x.amount?`<small>План — ${rub(planned)} · сверх плана — ${rub(x.amount-planned)}</small>`:''}</div>`;
+ }
+ return `<p>${b.next?`До поступления ${rub(b.next.amount)} — ${b.horizon} дн. (${date(b.next.date)}).`:'На ближайшие 30 дней поступлений в прогнозе нет.'}
+ ${b.gross?`Обязательные платежи — ${rub(b.gross)}, из них не зарезервировано ${rub(b.due)}.`:'На этом отрезке обязательных платежей нет.'}</p>
+ ${moneyLine('Обычные траты на этот период',b.everyday)}
+ <p>Платежи и траты занимают ${Math.round(100*b.pressure)}% свободных денег${b.pressure===1?' или больше':''}. Доход · ${Income.statuses[q.history.sources.status].toLocaleLowerCase('ru')}.</p>
+ ${reserveDetails(b.guide)}
+ <p>В резерв — ${rub(a.reserve)}. Расчётная доля ${b.percent}% от ${rub(r.available)} даёт ${rub(rate)}. ${reserveWhy}</p>
+ ${moneyLine('Из экономии вне резерва',cap-a.reserve)}
+ ${moneyLine('Предел с учётом будущих трат',b.headroom)}
+ ${moneyLine('Можно отложить по прогнозу',b.capacity)}
+ ${progressWeek(b.week)}
+ ${moneyLine('Остаток взноса на сегодня',b.plan)}
+ ${moneyLine('После взносов по плану дня',b.supplement)}
+ ${b.items.map(itemReason).join('')}
+ ${b.items.length===1?'<p>Личных целей нет. Добавьте цель для отдельного взноса.</p>':''}
+ <p>На будущие расходы — ${rub(a.future)}. Из ${rub(r.available)} вычтены резерв ${rub(a.reserve)} и накопления ${rub(b.funding.planned+b.funding.extra)}.
+ ${b.funding.extra?'Дополнительная сумма укладывается в прогноз на 30 дней без нехватки на обязательства.':''}</p>`;
 }
 function recentImpact(q){
  const x=s.tx.filter(x=>x.date===q.date&&x.kind==='expense'&&!x.billId&&!x.loanId).sort(byNewest)[0];
@@ -83,10 +136,11 @@ function assistant(q){
  'Недостаточно дней с известным временем покупок для оценки вероятности. Используем дневной ориентир.'}</p>
  ${pace.excess?`<p class="warn">Возможен перерасход ${rub(pace.excess)}. Отложите необязательные покупки.</p>`:''}
  ${d.groups.map(x=>moneyLine(x.category,x.amount)).join('')}</section>
+ ${sourceReport(q)}
  ${recentImpact(q)}
  <section class="card"><h3>Платежи и риски</h3>
  ${q.bills.slice(0,3).map(x=>moneyLine(date(x.due)+' · '+x.title,x.amount)).join('')||'<p>В календаре нет предстоящих платежей. Проверьте обязательства.</p>'}
- ${p.nextSalary?moneyLine('Ожидается '+date(p.nextSalary.date),p.nextSalary.amount):'<p>В прогнозе нет будущей зарплаты.</p>'}
+ ${p.nextSalary?moneyLine('Ожидается '+date(p.nextSalary.date),p.nextSalary.amount):'<p>В прогнозе нет будущих доходов.</p>'}
  ${moneyLine('Не хватает на обязательства',p.gap)}${moneyLine('Нехватка при привычных тратах',p.habitualGap)}
  ${jump('calendar','Проверить календарь','','full')}</section>
  ${issues.length?`<section class="card"><h3>Проверить данные</h3>${issues.map(x=>`<div class="listitem">${esc(x.message)} · ${rub(x.amount)} ${jump(x.screen,'Проверить',x.key,'text-action')}</div>`).join('')}</section>`:''}
@@ -155,8 +209,8 @@ function predictions(q){
  }).join('')}</section>
  <section class="card"><h3>Повторяющиеся покупки</h3>
  ${repeat.slice(0,8).map(x=>moneyLine(x.title+' · '+x.count+' раз'+(x.interval?' · примерно каждые '+x.interval+' дн.':''),x.amount)).join('')||'<p>Пока нет покупок с одним названием в три разных дня.</p>'}
- <h4>После зарплаты</h4>
- ${payday?moneyLine('В день зарплаты и два дня после, в среднем',payday.after)+moneyLine('В остальные дни',payday.other)+`<small>Учтено дат фактического получения — ${payday.samples}. Связь не означает причину.</small>`:'<p>Мало данных. Нужны три подтверждённые даты зарплаты и сопоставимые дни.</p>'}
+ <h4>После регулярных поступлений</h4>
+ ${payday?moneyLine('В день поступления и два дня после, в среднем',payday.after)+moneyLine('В остальные дни',payday.other)+`<small>Учтено дат фактического получения — ${payday.samples}. Связь не означает причину.</small>`:'<p>Мало данных. Нужны три подтверждённые даты регулярных поступлений и сопоставимые дни.</p>'}
  </section>
  <section class="card"><h3>Точность прогнозов</h3>
  ${score.count?`<p>Сравнений с фактом — ${score.count}. ${score.count<7?'Выводы предварительные.':'Прогноз учитывает медианную ошибку последних сравнений с поправкой до 20%.'}</p>
@@ -188,8 +242,8 @@ function scenarios(q){
  return `<h2>Финансовые сценарии</h2>${analystNav()}
  <form id="scenario-form" class="card">
  ${select('type','Что проверить',[
- ['buy','Разовая покупка'],['cut','Тратить меньше каждый день'],['delay','Задержка зарплаты'],
- ['income','Дополнительный доход'],['bridge','Сколько можно до зарплаты'],['goal','Срок достижения цели']],'buy')}
+ ['buy','Разовая покупка'],['cut','Тратить меньше каждый день'],['delay','Задержка поступления'],
+ ['income','Дополнительный доход'],['bridge','Сколько можно до дохода'],['goal','Срок достижения цели']],'buy')}
  <div id="scenario-input">${scenarioInput('buy',q)}</div>
  <small>Только расчёт по текущему прогнозу до ${date(q.forecast.through)}. Данные не изменятся.</small>
  <button type="submit" class="primary full">Рассчитать</button></form>
@@ -219,7 +273,7 @@ function simulate(v){
  const comparison=(title,key)=>`<div class="listitem"><small>${title}</small><p>${rub(base[key])} → <b>${rub(after[key])}</b></p></div>`;
  return `<section class="card"><h3>${after.gap?'Не хватит на обязательства':after.risk?'Нужно сократить траты':'Известные платежи покрыты'}</h3>
  ${v.type==='bridge'?moneyLine('По безопасному плану до '+date(after.next),bridge)+moneyLine('Потолок разовой покупки сегодня',base.available):''}
- ${v.type==='delay'?`<p>Ближайшая зарплата в сценарии · ${analystDate(after.next)}</p>`:''}
+ ${v.type==='delay'?`<p>Ближайший доход в сценарии · ${analystDate(after.next)}</p>`:''}
  ${v.type==='cut'?moneyLine('Можно сэкономить за период',base.ordinary-after.ordinary):''}
  ${after.first?`<p class="warn">Первая нехватка · ${date(after.first)}</p>`:''}
  <small>Сейчас → в сценарии. Остаток к концу периода учитывает ожидаемые поступления и обычные траты.</small>
@@ -251,6 +305,7 @@ function recommendationHistory(q){
   ${moneyLine('Факт по дневному бюджету',spent)}${moneyLine('Разница с лимитом',x.limit-spent)}
   ${x.hour===20?moneyLine('Предлагалось в резерв',x.reserve)+moneyLine('В подушку и цели',x.cushion+x.goals)+moneyLine('На будущие расходы',x.future):''}
   ${proposal?`<p>${acceptedAsPlanned?'Рекомендация принята':'Суммы изменены при подтверждении'}. На будущие расходы оставлено ${rub(r.future)}.</p>`:''}
-  ${r?moneyLine('Подтверждено в резерв',r.reserve)+moneyLine('Подтверждено в накопления',(r.cushion||0)+F.sum(r.goals.map(g=>g.amount))):'<small>Распределение не подтверждено.</small>'}</details>`;
+  ${fundingLabel(r?.funding)}
+ ${r?moneyLine('Подтверждено в резерв',r.reserve)+moneyLine('Подтверждено в накопления',(r.cushion||0)+F.sum(r.goals.map(g=>g.amount))):'<small>Распределение не подтверждено.</small>'}</details>`;
  }).join('')||'<small>Первая оценка появится при открытии после 07:00.</small>'}</section>`;
 }

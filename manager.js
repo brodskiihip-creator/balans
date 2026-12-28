@@ -27,10 +27,12 @@ function allocationView(s,allocation){
 
 function valid(s){
  const m=s.manager;
- if(m===undefined)return true;
+ if(!s.tx.every(x=>A.income.valid(x)&&(x.incomeType===undefined||
+  x.kind==='income'&&Boolean(x.loanId)===(x.incomeType==='borrowed'))))return false;
+ if(m===undefined)return !s.tx.some(x=>x.salaryId||x.loanId);
  const list=(items,id,check)=>Array.isArray(items)&&items.every(x=>x&&check(x))&&new Set(items.map(x=>x[id])).size===items.length;
  if(!m||(m.limit!==null&&!money(m.limit))||!money(m.reserveMin)||(m.cushionTarget!=null&&!money(m.cushionTarget)))return false;
- if(!list(m.salaries,'id',x=>key(x.id)&&key(x.title)&&date(x.date)&&money(x.amount)&&x.amount>0))return false;
+ if(!list(m.salaries,'id',x=>A.income.valid(x)&&key(x.id)&&key(x.title)&&date(x.date)&&money(x.amount)&&x.amount>0))return false;
  if(!list(m.loans,'id',x=>key(x.id)&&key(x.title)&&(x.due===''||date(x.due))))return false;
  if(m.plans!==undefined&&!list(m.plans,'id',x=>date(x.date)&&[7,13,20].includes(x.hour)&&x.id===x.date+'-'+x.hour&&
   key(x.title)&&key(x.reason)&&key(x.action)&&key(x.state)&&[x.limit,x.spent,x.comfort,x.predicted,x.future,x.reserve,x.cushion,x.goals].every(money)))return false;
@@ -40,17 +42,21 @@ function valid(s){
  if(!list(m.reserveReleases??[],'id',x=>key(x.id)&&date(x.date)&&money(x.created)&&money(x.amount)&&x.amount>0&&
    (x.unfunded===undefined||money(x.unfunded))&&money(x.amount+(x.unfunded??0))))return false;
  if(!list(m.reviews,'date',x=>date(x.date)&&date(x.applied)&&x.date<=x.applied&&[x.limit,x.spent,x.future,x.reserve].every(money)&&
+   (x.funding===undefined||(x.funding&&money(x.funding.planned)&&money(x.funding.extra)&&
+    x.funding.planned+x.funding.extra===savingsTotal(x)))&&
    (x.proposed===undefined||(x.proposed&&[x.proposed.future,x.proposed.reserve,x.proposed.cushion].every(money)&&
    list(x.proposed.goals,'id',g=>key(g.id)&&money(g.amount))))&&['deferred','accepted'].includes(x.status)&&(x.cushion===undefined||money(x.cushion))&&
    (x.reserveDate===undefined||date(x.reserveDate)&&x.date<=x.reserveDate&&x.reserveDate<=x.applied)&&
    (x.reserveCreated===undefined||money(x.reserveCreated))&&
    list(x.goals,'id',g=>key(g.id)&&money(g.amount))&&money(reviewTotal(x))))return false;
- const salaryIds=new Set(m.salaries.map(x=>x.id));
+ const salaryById=new Map(m.salaries.map(x=>[x.id,x]));
  const loanIds=new Set(m.loans.map(x=>x.id));
  const confirmed=new Set();
  for(const tx of s.tx){
   if(tx.salaryId){
-   if(tx.kind!=='income'||tx.loanId||!salaryIds.has(tx.salaryId)||confirmed.has(tx.salaryId))return false;
+   const plan=salaryById.get(tx.salaryId);
+   if(tx.kind!=='income'||!plan||confirmed.has(tx.salaryId)||
+    Boolean(tx.loanId)!==(A.income.type(plan)==='borrowed'))return false;
    confirmed.add(tx.salaryId);
   }
   if(tx.loanId&&(!loanIds.has(tx.loanId)||(tx.oldReserve!==undefined&&!money(tx.oldReserve))))return false;
@@ -116,7 +122,7 @@ function historical(s,t){
  return {...s,bills,goals};
 }
 function budgetRules(s,t){
- const planned=salaries(s,t).find(x=>x.date>=t);
+ const planned=salaries(s,t).find(x=>x.date>=t&&A.income.type(x)!=='borrowed');
  const cutoff=planned?.date;
  // A salary due today stays forecast-only. Until receipt, spread available cash across the regular period.
  const fundingEnd=cutoff>t?earlier(F.add(t,HORIZON-1),F.add(cutoff,-1)):F.end(t);
@@ -189,7 +195,7 @@ function obligations(q,t,through){
 }
 function cashFlow(s,t,q,history){
  const through=F.add(t,HORIZON);
- const planned=salaries(s,t);
+ const planned=salaries(s,t).filter(x=>A.income.type(x)!=='borrowed');
  const income=planned.filter(x=>x.date>=t&&x.date<=through);
  const payments=obligations(q,t,through);
  const salaryAmounts=eventTotals(income), billAmounts=eventTotals(payments), released=eventTotals(payments,'reserved');
@@ -250,7 +256,7 @@ function project(s,t,q,flow,limit,review){
  const firstGap=initial<0?t:mandatoryOnly.find(x=>x.balance<0)?.date??null;
  const habitualFirstGap=initial<0?t:habitual.find(x=>x.balance<0)?.date??null;
  const reference=balancePath(days,initial,(row,i)=>i===0?0:Math.max(limit,row.ordinary));
- const lockable=gap||habitualGap?0:Math.max(0,lowest(reference,initial));
+ const lockable=gap||habitualGap?0:Math.max(0,Math.min(lowest(reference,initial),lowest(habitual,initial)));
  let returnDate=null;
  if(gap){
   let tail=Infinity;
@@ -307,6 +313,7 @@ function dashboard(s,t=F.day()){
  const goals=q.goalPlan>goalCap?core(s,t,goalCap,budgetCost,history):q;
  const next={...goals,date:t,closed:review?.status==='accepted'&&!forecast.daily,limit,free,reserve,daily:forecast.daily,maximum:forecast.maximum,
   shortage:forecast.gap,savings:Math.max(0,limit-q.todayBudgetSpent),history,forecast};
+ next.reserveGuide=A.reserveGuide(next);
  return {...next,state:A.strategy(next,forecast,history),
   nextBill:q.bills[0]??null,loanChange:forecast.minimumLoan-(data(s).journal.filter(x=>x.date<t).at(-1)?.gap??forecast.minimumLoan)};
 }
@@ -394,7 +401,7 @@ function setReview(s,day,allocation,now=F.day()){
   if(amount){amountByGoal.set(goal.id,amount);cushion-=amount;}
  }
  const recordedGoals=[...amountByGoal].map(([id,amount])=>({id,amount}));
- const entry={date:day,applied:now,status:'accepted',proposed:report.suggestion,limit:report.limit,spent:report.spent,loan:report.loan,
+ const entry={date:day,applied:now,status:'accepted',funding:A.splitFunding(report.basis.items,choice),proposed:report.suggestion,limit:report.limit,spent:report.spent,loan:report.loan,
   future,reserve,cushion,goals:recordedGoals};
  if(reserve){
   const originalDate=old?.reserveDate??old?.applied;

@@ -107,7 +107,7 @@ test('Четыре состояния зависят от покрытия, пр
  s.bills=[];s.settings.opening=1000000;
  assert.equal(result(s).state.id,'risk');
  s.settings.opening=20000000;assert.equal(result(s).state.id,'stability');
- for(const n of [-10,-43])s.tx.push(tx('plus'+n,1000000,n,{kind:'income'}));
+ for(const n of [-10,-43])s.tx.push(tx('plus'+n,1000000,n,{kind:'income',incomeType:'regular',source:'Оклад'}));
  s.manager.reserveMin=50000;
  s.manager.reviews.push({status:'accepted',date:day(-1),applied:day(-1),limit:100000,spent:10000,reserve:50000,goals:[],future:0});
  assert.equal(result(s).state.id,'wellbeing');
@@ -120,7 +120,10 @@ test('Недельное пополнение учитывается один р
   s.goals[0].history.push({date:t,amount:10000});s.goals[0].saved=10000;
   assert.equal(A.weekPlan(s,result(s)).total,0);
   const a=summary(s).suggestion;
-  assert.equal(title==='Подушка'?a.cushion:a.goals.length,0);
+  const part=summary(s).basis.items.find(x=>x.title===title||title==='Подушка'&&x.cushion);
+  assert.equal(part.request,0);
+  assert.ok(part.amount>0);
+  assert.equal(summary(s).basis.funding.planned,Math.min(part.left,part.amount));
   const accepted=M.setReview(s,t,a,t);
   assert.equal(A.weekPlan(accepted,result(accepted)).total,0);
   assert.equal(result(accepted).balance,q.balance);
