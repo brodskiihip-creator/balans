@@ -1,6 +1,7 @@
 (function(root){
 'use strict';
 const F=typeof module==='undefined'?root.Finance:require('./finance.js');
+const income=typeof module==='undefined'?root.BalansIncome:require('./income.js');
 const {add,days,sum,parse}=F;
 const median=values=>{
  const sorted=values.slice().sort((a,b)=>a-b),n=sorted.length;
@@ -74,15 +75,16 @@ function habits(s,t){
   const correction=score.count>=7?Math.sign(score.recentBias)*Math.min(Math.floor(base/5),Math.round(Math.abs(score.recentBias)/2)):0;
   return base-correction;
  };
- const salary=rows.filter(x=>x.salaryId&&x.kind==='income');
- const overdue=salary.filter(x=>x.date>s.manager?.salaries.find(y=>y.id===x.salaryId)?.date).length;
- const stableIncome=salary.length>=3&&overdue*3<=salary.length&&
-  Math.min(...salary.map(x=>x.amount))>=.65*median(salary.map(x=>x.amount));
+ const sources=income.profile(s,t);
+ const stableIncome=sources.status==='stable';
+ const regularNet=[0,1].map(i=>sum(rows.filter(x=>x.date>=add(t,-30*(i+1))&&x.date<add(t,-30*i))
+  .map(x=>expenses(x)?-x.amount:sources.regular.has(x.id)?x.amount:0)));
  const net=[0,1,2].map(i=>sum(rows.filter(x=>x.date>=add(t,-30*(i+1))&&x.date<add(t,-30*i))
   .map(x=>x.kind==='income'?(x.loanId?0:x.amount):-x.amount)));
  return {daily,weekday,weekend:off,averageWeekly:dates.length?Math.round(sum(series)*7/dates.length):0,
   weekly:sum(range(add(F.week(t),7),7).map(expected)),expected,preliminary,categories:totals(regular),
-  stableIncome,overdue,salaryCount:salary.length,surplus:dates.length>=60&&net[0]>0&&net[1]>0,
+  stableIncome,sources,overdue:sources.overdue,salaryCount:sources.regular.size,
+  surplus:dates.length>=60&&regularNet.every(n=>n>0),
   net,eligible,days:dates.length,samples:byDate.size,score};
 }
 function prediction(q){
@@ -98,9 +100,9 @@ function strategy(q,p,h){
  if(p.gap)return {id:'critical',label:'Критическое состояние',color:'red',reason:'Без повседневных покупок свободных денег не хватит на защищённые суммы и обязательства.'};
  if(p.habitualGap)return {id:'risk',label:'Повышенный риск',color:'yellow',reason:'Платежи обеспечены только при сокращении привычных трат.'};
  if(p.overdue.length||p.undatedDebts.length)return {id:'stability',label:'Стабильность',color:'yellow',reason:'Известные платежи покрыты. Уточните просроченные доходы и долги без даты.'};
- const target=q.reserveTarget||Math.max(1,h.weekly);
- if(!h.preliminary&&h.surplus&&q.reserve>=target&&p.lockable>0&&q.todayBudgetSpent<=q.limit)
-  return {id:'wellbeing',label:'Благополучие',color:'green',reason:'Доходы без займов покрывали расходы два периода по 30 дней. Резерв достаточен, прогноз допускает взносы.'};
+ const target=q.reserveGuide.target;
+ if(!h.preliminary&&h.sources.status!=='unstable'&&h.surplus&&q.reserve>=target&&p.lockable>0&&q.todayBudgetSpent<=q.limit)
+  return {id:'wellbeing',label:'Благополучие',color:'green',reason:'Регулярные доходы покрывали расходы два периода по 30 дней. Резерв достаточен, прогноз допускает взносы.'};
  return {id:'stability',label:'Стабильность',color:h.preliminary?'yellow':'green',
   reason:h.preliminary?'Известные платежи покрыты. Оценка привычных трат предварительная.':'При привычном темпе прогноз покрывает известные платежи и повседневные расходы.'};
 }
@@ -197,7 +199,8 @@ function behavior(s,t){
   repeat.push({title:list[0].title,count:list.length,amount:sum(list.map(x=>x.amount)),
    interval:gaps.every(x=>Math.abs(x-interval)<=Math.max(1,interval*.2))?interval:null});
  }
- const salaries=new Set(rows.filter(x=>x.salaryId&&!expenses(x)&&x.date<add(t,-2)).map(x=>x.date));
+ const regular=income.profile(s,t).regular;
+ const salaries=new Set(rows.filter(x=>regular.has(x.id)&&x.date<add(t,-2)).map(x=>x.date));
  const after=new Set([...salaries].flatMap(d=>range(d,3)));
  const other=range(first,days(first,t)).filter(d=>!after.has(d));
  const payday=salaries.size>=3&&after.size>=7&&other.length>=7?
@@ -251,45 +254,94 @@ function weekPlan(s,q){
  }
  return plan;
 }
+function reserveGuide(q){
+ const p=q.forecast,h=q.history;
+ const base=Math.max(0,Math.ceil(h.weekly/7)||p.habitualToday||h.daily||0);
+ const factors=[];
+ const status=h.sources?.status;
+ if(status==='stable')factors.push(['Подтверждённый регулярный доход',-2]);
+ if(status==='unstable')factors.push(['Нестабильный регулярный доход',3]);
+ if(h.overdue)factors.push(['Просрочено регулярное поступление',2]);
+ if(p.gap||p.habitualGap)factors.push([p.gap?'Нехватка на обязательства':'Риск при обычных тратах',3]);
+ if(p.undatedDebts.length)factors.push(['Долг без срока возврата',2]);
+ const duration=Math.min(14,7+sum(factors.map(x=>x[1])));
+ const target=q.reserveTarget||base*duration;
+ return {current:q.reserve,manual:q.reserveTarget>0,base,duration,target,factors,
+  need:Math.max(0,target-q.reserve),coverage:base?q.reserve/base:null};
+}
+function weeklyProgress(q){
+ const target=sum(q.goals.map(x=>x.weekly));
+ const funded=sum(q.goals.map(x=>Math.min(x.weekly,x.added)));
+ return {target,funded,left:target-funded,percent:target?Math.floor(funded*100/target):null};
+}
+// The sum is split against outstanding weekly requests, not against the
+// smaller instalment due today. It never credits a transfer a second time.
+function splitFunding(items,choice){
+ const byId=new Map(choice.goals.map(x=>[x.id,x.amount]));
+ const planned=sum(items.map(item=>Math.min(item.left,item.cushion?choice.cushion||0:byId.get(item.id)||0)));
+ return {planned,extra:(choice.cushion||0)+sum(choice.goals.map(x=>x.amount))-planned};
+}
 function allocate(s,q,available,capacity,headroom,personal){
  const p=q.forecast,h=q.history,risk=p.gap>0||p.habitualGap>0;
  const plan=weekPlan(s,q),byId=new Map(plan.goals.map(x=>[x.id,x]));
  const horizon=p.nextSalary?days(q.date,p.nextSalary.date):30;
- const due=sum(p.rows.slice(0,p.nextSalary?Math.max(1,horizon):p.rows.length).map(x=>x.mandatory-x.released));
- const uncertain=h.overdue>0||p.overdue.length||p.undatedDebts.length;
- const buffer=q.reserveTarget||Math.max(h.weekly,7*p.habitualToday);
- const need=q.reserveTarget?Math.max(0,buffer-q.reserve):risk?Infinity:Math.max(0,buffer-q.reserve);
- const pressure=Math.min(1,(due+Math.min(30,horizon)*p.habitualToday)/Math.max(1,q.free));
- // Sparse histories use the previous conservative 80/20 risk rule.
+ const rows=p.rows.slice(0,p.nextSalary?Math.max(1,horizon):p.rows.length);
+ const due=sum(rows.map(x=>x.mandatory-x.released));
+ const gross=sum(rows.map(x=>x.mandatory));
+ const everyday=sum(rows.map((x,i)=>i?x.ordinary:Math.max(0,x.ordinary-(q.todayOrdinary||0))));
+ const guide=q.reserveGuide||reserveGuide(q);
+ const unstable=h.sources?.status==='unstable';
+ const uncertain=Boolean(h.overdue||unstable||p.undatedDebts.length);
+ const pressure=Math.min(1,(due+everyday)/Math.max(1,q.free));
  const weight=risk?(h.preliminary ? .8 : Math.min(.95,.6+.25*pressure+(uncertain ? .1 : 0))):
   Math.min(.7,.15+.25*pressure+(h.stableIncome?0:.15)+(uncertain ? .15 : 0));
- const reserve=Math.min(need,capacity,Math.floor(available*Math.round(100*weight)/100));
- const unblocked=Math.min(capacity-reserve,headroom);
- const safe=risk||p.undatedDebts.length?0:unblocked;
+ const percent=Math.round(100*weight);
+ const reserve=Math.min(guide.need,capacity,Math.floor(available*percent/100));
+ const safe=risk||p.undatedDebts.length?0:Math.max(0,Math.min(capacity-reserve,headroom));
  const target=q.cushionTarget;
  const cushionNeed=target==null?Infinity:Math.max(0,target-q.cushion);
- const legacy=plan.goals.filter(x=>!personal.some(y=>y.id===x.id));
- const request=sum(legacy.map(x=>x.recommended));
- const floor=Math.max(1,h.weekly*4,p.habitualToday*30);
- const coverage=Math.min(1,q.cushion/(target||floor));
- const rich=q.state.id==='wellbeing';
- const envelope=Math.floor(available*(rich ? .85 : h.stableIncome ? .65 : .4)*(uncertain ? .5 : 1));
- const portion=Math.min(safe,Math.max(plan.total,envelope));
- const cushion=Math.min(portion,cushionNeed,legacy.length?request:
-  Math.floor(available*(.10+.10*(1-coverage))));
- let remaining=Math.min(portion-cushion,Math.max(plan.total-request,Math.floor(available*(rich ? .65 : h.stableIncome ? .4 : .2))));
- const goals=[];
- for(const g of personal.slice().sort((a,b)=>a.priority-b.priority||(a.deadline||'9999').localeCompare(b.deadline||'9999'))){
-  const item=byId.get(g.id);
-  const cap=g.target?Math.max(0,g.target-g.saved):Infinity;
-  // A transfer already made toward the plan is not requested again.
-  const scheduled=g.weekly>0||g.mode==='deadline'||g.mode==='fast'||g.mode==='open'||item.todayAdded||item.weekly>0;
-  const amount=Math.min(remaining,cap,scheduled?item.recommended:remaining);
-  if(amount){goals.push({id:g.id,amount});remaining-=amount;}
+ const legacy=q.goals.filter(x=>!personal.some(y=>y.id===x.id));
+ const remaining=g=>Math.max(0,g.weekly-g.added);
+ const pillow={cushion:true,title:'Финансовая подушка',cap:cushionNeed,
+  left:sum(legacy.map(remaining)),request:sum(legacy.map(x=>byId.get(x.id).recommended)),amount:0};
+ const items=personal.slice().sort((a,b)=>a.priority-b.priority||(a.deadline||'9999').localeCompare(b.deadline||'9999')).map(g=>{
+  const goal=q.goals.find(x=>x.id===g.id);
+  return {id:g.id,title:g.title,priority:g.priority,cap:g.target?Math.max(0,g.target-g.saved):Infinity,
+   left:remaining(goal),request:byId.get(g.id).recommended,amount:0};
+ });
+ const all=[pillow,...items];
+ // The safety ceiling is independent of the savings schedule. Pay the
+ // outstanding daily instalments first, then use the remaining safe funds.
+ let unallocated=safe;
+ function fund(item,amount){
+  const n=Math.min(unallocated,item.cap-item.amount,amount);
+  item.amount+=n;
+  unallocated-=n;
  }
+ for(const item of all){
+  item.beforePlan=unallocated;
+  fund(item,item.request);
+  item.instalment=item.amount;
+ }
+ const reference=target??Math.max(1,guide.base*30);
+ const coverage=Math.min(1,q.cushion/reference);
+ const cushionPercent=Math.round(20+30*(1-coverage));
+ const supplement=unallocated;
+ fund(pillow,Math.floor(supplement*cushionPercent/100));
+ for(const item of items){
+  item.beforeExtra=unallocated;
+  fund(item,unallocated);
+ }
+ if(target!=null||!items.length)fund(pillow,unallocated);
+ const cushion=pillow.amount;
+ const goals=items.filter(x=>x.amount).map(x=>({id:x.id,amount:x.amount}));
  const future=available-reserve-cushion-sum(goals.map(x=>x.amount));
- return {suggestion:{future,reserve,cushion,goals},basis:{due,horizon,uncertain:Boolean(uncertain),risk,
-  stable:h.stableIncome,plan:plan.total,already:plan.already,capacity:safe,need:Number.isFinite(need)?need:null}};
+ const suggestion={future,reserve,cushion,goals};
+ const funding=splitFunding(all,suggestion);
+ return {suggestion,basis:{due,gross,horizon,everyday,pressure,uncertain,risk,guide,percent,capacity:safe,
+  headroom,freeCapacity:capacity,reference,coverage,cushionBalance:q.cushion,plan:plan.total,already:plan.already,week:weeklyProgress(q),stable:h.stableIncome,
+  need:guide.need,blockedDebt:!!p.undatedDebts.length,cushionPercent,supplement,items:all,funding,
+  next:p.nextSalary,unallocated,habitualGap:p.habitualGap,gap:p.gap}};
 }
 // All scenario paths use a copy of the existing dated flows and integer kopecks.
 function path(q,change={}){
@@ -369,9 +421,9 @@ function scenario(s,q,change){
  const date=change.date||q.date;
  if(date<q.date||date>p.through)throw Error('Выберите день в пределах прогноза.');
  const salary=p.nextSalary;
- if((type==='delay'||type==='bridge')&&!salary)throw Error('Сначала укажите ближайшую зарплату на горизонте прогноза.');
+ if((type==='delay'||type==='bridge')&&!salary)throw Error('Сначала укажите ближайшее поступление на горизонте прогноза.');
  if(type==='delay'&&value>365)throw Error('Проверьте срок задержки.');
- const next=type==='delay'?[add(salary.date,value),...(s.manager?.salaries||[]).filter(x=>x.id!==salary.id&&x.date>=q.date&&
+ const next=type==='delay'?[add(salary.date,value),...(s.manager?.salaries||[]).filter(x=>x.id!==salary.id&&income.type(x)!=='borrowed'&&x.date>=q.date&&
   !s.tx.some(tx=>tx.salaryId===x.id)).map(x=>x.date)].sort()[0]:salary?.date;
  const base=path(q);
  const after=path(q,{date,next,cost:type==='buy'?value:0,extra:type==='income'?value:0,cut:type==='cut'?value:0,delay:type==='delay'?value:0});
@@ -391,6 +443,6 @@ function scenario(s,q,change){
   before:goal(q,g,base),after:goal(q,g,after)}));
  return {base,after,bridge:salary?.date===q.date?0:bridge,goals};
 }
-const api={targets,habits,accuracy,prediction,strategy,pace,daily,period,comparison,behavior,issues,weekPlan,allocate,comfort,goal,scenario};
+const api={income,reserveGuide,weeklyProgress,splitFunding,targets,habits,accuracy,prediction,strategy,pace,daily,period,comparison,behavior,issues,weekPlan,allocate,comfort,goal,scenario};
 if(typeof module!=='undefined')module.exports=api;else root.BalansAnalyst=api;
 })(globalThis);

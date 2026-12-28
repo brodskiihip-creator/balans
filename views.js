@@ -87,11 +87,12 @@ function guide(q){
   ['Записать покупку или доход','tx','Операции',[
    'Нажмите «Добавить» и выберите расход или доход.',
    'Введите сумму. Для покупки укажите категорию. Дата, название и комментарий находятся в «Дополнительно».',
+   'Для дохода укажите тип. Если вы уже внесли его в календарь, выберите ожидаемое поступление. При регулярной оплате указывайте одно и то же название источника.',
    'Сохраните операцию. Для исправления нажмите на запись в истории.']],
-  ['Запланировать платёж или зарплату','calendar','Календарь',[
-   'Выберите день в календаре и нажмите «Платёж» или «Зарплата».',
-   'Укажите сумму и сохраните событие. Будущий доход появится только в прогнозе.',
-   'После получения зарплаты нажмите «Записать поступление». Если доход уже в истории, выберите его в поле «Связь с операцией».']],
+  ['Запланировать платёж или доход','calendar','Календарь',[
+   'Выберите день в календаре и нажмите «Платёж» или «Доход».',
+   'Укажите сумму и сохраните событие. Плановый доход входит только в прогноз. Заём учитывается после получения.',
+   'После получения денег нажмите «Записать поступление». Если доход уже в истории, выберите его в поле «Связь с операцией».']],
   ['Проверить бюджет на сегодня','budget','Дневной бюджет',[
    'Посмотрите план на день. Он учитывает остаток и календарь ближайших 30 дней.',
    'Сверьте расходы и распределённые средства. Если доступно 0 ₽, откройте предложенный раздел для проверки.']],
@@ -114,7 +115,7 @@ function guide(q){
 }
 function more(){
  return `<h2>Ещё</h2><section class="card menu">
- ${linkRow('calendar','Календарь платежей','calendar','','Платежи и зарплаты')}
+ ${linkRow('calendar','Календарь платежей','calendar','','Платежи и доходы')}
  ${linkRow('analytics','Аналитика')}
  ${linkRow('assistant','Финансовый аналитик','assistant','', 'План дня, отчёты и сценарии')}
  ${linkRow('forecast','Прогноз бюджета')}
@@ -133,7 +134,7 @@ function nextEvent(q){
  return `<section class="event">
  <button class="brief" data-act="open" data-id="calendar" data-key="${day}">
  <span class="caption">Ближайшее событие ${icon('external')}</span>
- ${event?`<span class="line"><span>${esc(event.title)}</span><b>${income?'+':'−'}${rub(event.amount)}</b></span><small>${when} · ${label}</small>`:'<span>Нет событий</span><small>Запланировать платёж или зарплату</small>'}
+ ${event?`<span class="line"><span>${esc(event.title)}</span><b>${income?'+':'−'}${rub(event.amount)}</b></span><small>${when} · ${label}</small>`:'<span>Нет событий</span><small>Запланировать платёж или доход</small>'}
  </button>
  ${event&&day<=q.date?btn(confirmAction,income?'Записать поступление':payment.debt?'Записать возврат':'Записать оплату','text-action',event.id):''}</section>`;
 }
@@ -156,7 +157,7 @@ function zeroBudgetAdvice(q,r){
  if(q.cushion>0&&q.balance===q.cushion)
   return ['Нет свободных денег','Весь остаток находится в финансовой подушке.','К подушке','cushion'];
  if(q.free>0)return ['Недостаточно свободных денег','При распределении на весь период выходит меньше копейки в день.','К прогнозу','forecast'];
- if(p.nextSalary)return ['Нет свободных денег',`Зарплата ${rub(p.nextSalary.amount)} пока в плане. Отметьте её, когда деньги поступят.`,'Календарь','calendar',p.nextSalary.date];
+ if(p.nextSalary)return ['Нет свободных денег',`Доход ${rub(p.nextSalary.amount)} пока в плане. Отметьте её, когда деньги поступят.`,'Календарь','calendar',p.nextSalary.date];
  return ['Нет свободных денег','Свободно 0 ₽. Проверьте остаток и фактические поступления.','Настройки','settings'];
 }
 function advice(q,r){
@@ -165,7 +166,7 @@ function advice(q,r){
  if(!q.daily)return zeroBudgetAdvice(q,r);
  if(!r.old&&stage()===20)return ['Подведите итоги дня',`Расходы по плану ${rub(r.spent)}. К распределению ${rub(r.available)}.`,'Итоги дня','review',q.date];
  if(r.old?.status==='deferred')return ['Вернитесь к итогам дня',`Вы отложили решение о распределении ${rub(r.available)}.`,'Продолжить','review',q.date];
- if(p.overdue.length)return ['Уточните дату зарплаты',`Поступление ${rub(p.overdue[0].amount)} за ${date(p.overdue[0].date)} пока не подтверждено.`,'В календарь','calendar',p.overdue[0].date];
+ if(p.overdue.length)return ['Уточните дату поступления',`Поступление ${rub(p.overdue[0].amount)} за ${date(p.overdue[0].date)} пока не подтверждено.`,'В календарь','calendar',p.overdue[0].date];
  if(p.undatedDebts.length)return ['Укажите срок возврата',`Долг ${rub(p.undatedDebts[0].remaining)} без даты не попадает в прогноз.`,'К займам','loans'];
  const c=M.analyst.comfort(q),pace=M.analyst.pace(s,q);
  if(p.habitualGap)return [`Ограничьте траты до ${rub(c.left)}`,`При привычном темпе к ${date(p.habitualFirstGap)} возникнет нехватка. Максимальная сумма разрыва ${rub(p.habitualGap)}.`,'Проверить прогноз','forecast'];
@@ -175,8 +176,7 @@ function advice(q,r){
  if(plan.total)return [`Ориентир до вечера ${rub(c.left)}`,`При таком темпе можно внести ${rub(plan.total)} по плану недели.`,'К плану','plan'];
  return [`Ориентир до вечера ${rub(c.left)}`,`До безопасного лимита осталось ${rub(q.daily)}. ${q.history.preliminary?'Оценка привычек пока предварительная.':'Ориентир учитывает привычки и цели.'}`,'Проверить бюджет','budget'];
 }
-function tip(q){
- const r=M.summary(s,q.date,q.date,q);
+function tip(q,r=M.summary(s,q.date,q.date,q)){
  const [title,reason,action,screen,key]=advice(q,r);
  const home=tab==='home';
  const body=`<span class="tip-title caption">${esc(q.state.label)} ${icon('assistant')}</span>
@@ -191,6 +191,8 @@ function home(q){
  const card=(screen,title,amount,key='')=>`<button class="scene" data-act="open" data-id="${screen}" data-key="${key}">
  <span class="caption">${title}</span><strong>${rub(amount)}</strong>${icon('external')}</button>`;
  const e=M.analyst.weekPlan(s,q);
+ const report=M.summary(s,q.date,q.date,q);
+ const extra=report.old?.status==='accepted'?0:report.basis.funding.extra;
  const latest=s.tx.slice().sort(byNewest).slice(0,4);
  return `<section class="hero">
  <button class="total" data-act="open" data-id="balance">
@@ -205,9 +207,9 @@ function home(q){
  <div class="overview">
  ${nextEvent(q)}
  <section><button class="brief" data-act="open" data-id="plan">
- <span class="caption">Отложить сегодня ${icon('external')}</span><strong>${rub(e.total)}</strong>
- <small>${e.total?'По недельному плану':q.goals.length?'Взносов на сегодня нет':'Настроить план накоплений'}</small></button></section>
- ${tip(q)}
+ <span class="caption">Отложить сегодня ${icon('external')}</span><strong>${rub(e.total||extra)}</strong>
+ <small>${e.total?'По недельному плану':extra?'Сверх плана при закрытии дня':q.goals.length?'По плану на сегодня всё':'Настроить план накоплений'}</small></button></section>
+ ${tip(q,report)}
  </div>
  ${latest.length?`<section class="recent"><div class="heading"><h2>Последние операции</h2>${jump('tx','Все операции','','text-action')}</div>
  ${latest.map(x=>rowTx(x)).join('')}</section>`:''}`;
@@ -242,7 +244,7 @@ function budget(q){
 
 const byNewest=(a,b)=>b.date.localeCompare(a.date)||b.created-a.created;
 function rowTx(x,grouped=false){
- const info=[grouped?'':date(x.date),x.title!==x.category?x.category:'',x.reserveUsed?'Из оперативного резерва':'',x.note].filter(Boolean).map(esc).join(' · ');
+ const info=[grouped?'':date(x.date),x.kind==='income'?Income.types[Income.type(x,x.salaryId?M.data(s).salaries.find(p=>p.id===x.salaryId):null)]:x.title!==x.category?x.category:'',x.reserveUsed?'Из оперативного резерва':'',x.note].filter(Boolean).map(esc).join(' · ');
  return `<details class="record"><summary><span>${esc(x.title)}${info?`<small>${info}</small>`:''}</span>
  <b class="${x.kind==='income'?'positive':'negative'}">${x.kind==='income'?'+':'−'}${rub(x.amount)}</b>${icon('arrow')}</summary>
  <div class="row">${x.billId||x.loanId?'':btn('editTx','Изменить','small',x.id)}${btn('delTx','Удалить','small danger',x.id)}</div></details>`;
@@ -311,13 +313,15 @@ function goals(q){
  ${selection==='total'?`<section class="card"><h3>Всего накоплено · ${rub(q.cushion+q.goalSaved)}</h3>
  <small>Сумма финансовой подушки и личных целей. Оперативный резерв входит в свободные деньги.</small></section>`:''}
  <section class="card menu">${linkRow('plan','Отложить сегодня','savings',rub(e.total),'По недельному плану')}</section>
- ${goalRow('reserve','Оперативный резерв',q.reserve,q.reserveTarget,pending?r.suggestion.reserve:0)}
+ ${goalRow('reserve','Оперативный резерв',q.reserve,q.reserveGuide.target,pending?r.suggestion.reserve:0)}
  ${goalRow('cushion','Финансовая подушка',q.cushion,q.cushionTarget,F.sum(legacy.map(recommended)))}
  <h2 class="section-title">Личные цели</h2>
  ${personal.map(g=>goalRow('goal',g.title,g.saved,g.target,recommended(g),g.id)).join('')||'<p class="muted">Добавьте первую личную цель.</p>'}
  ${jump('review','Распределение экономии',q.date,'full')}`;
 }
 function plan(q){
+ const r=M.summary(s,q.date,q.date,q);
+ const confirmed=r.old?.status==='accepted'&&!r.requiresCorrection;
  const e=M.analyst.weekPlan(s,q);
  const {personal,legacy}=splitGoals(q);
  const rows=personal.map(g=>e.goals.find(x=>x.id===g.id));
@@ -326,12 +330,17 @@ function plan(q){
   rows.unshift({title:'Финансовая подушка',recommended:F.sum(entries.map(x=>x.recommended)),todayAdded:F.sum(entries.map(x=>x.todayAdded))});
  }
  return `<h2>Отложить сегодня</h2><section class="card"><b class="metric">${rub(e.total)}</b>
- <p>Остаток плана до конца недели делится на дни взносов. Уже внесённые сегодня суммы учтены.</p>
+ <p>${confirmed?'Итоги уже подтверждены. Изменить взносы можно при пересмотре распределения.':e.total?'Остаток плана делится на дни взносов. Внесённые суммы учтены.':
+ r.basis.funding.extra?'Плановый взнос на сегодня не нужен. Дополнительно можно направить '+rub(r.basis.funding.extra)+' из экономии при закрытии дня.':
+ 'Сейчас нет планового взноса. Подробный расчёт доступен в итогах дня.'}</p>
  ${rows.map(g=>moneyLine(g.title,g.recommended)).join('')||'<p class="muted">Добавьте цель для расчёта плана.</p>'}
  ${e.already?moneyLine('Сегодня уже внесено',e.already):''}
  ${e.total?btn('eveningConfirm','Подтвердить переводы','primary full')+'<small>Подтверждайте только выполненные переводы в банке.</small>':''}
  ${jump('goals','Все цели','','full')}</section>
- <section class="card"><h3>Недельный план</h3>${moneyLine('Осталось внести за неделю',q.goalPlan)}
+ <section class="card"><h3>Недельный план</h3>${progressWeek(M.analyst.weeklyProgress(q))}
+ ${moneyLine('Можно внести за неделю по плану',q.goalPlan)}
+ ${confirmed?fundingLabel(r.old.funding):moneyLine('Сверх плана из экономии, если завершить день сейчас',r.basis.funding.extra)}
+ ${jump('review',confirmed?'Посмотреть распределение':'Проверить распределение',q.date,'text-action')}
  ${q.living.weekly===null?'<p>Для автоматических взносов укажите обычные расходы за неделю или дождитесь истории завершённых недель.</p>':
  moneyLine('Обычные расходы за неделю',q.living.weekly)+moneyLine('На жизнь до конца периода',q.livingNeed)+
  `<p class="muted">Расходы определены по ${s.settings.weeklyLiving!=null?'настройке недели':M.data(s).limit!=null?'настройке дня':'истории завершённых недель ('+q.living.weeks+')'}.</p>`}
@@ -366,9 +375,10 @@ function reserve(q){
  const rows=m.reviews.filter(r=>r.status==='accepted'&&r.reserve).map(r=>({date:r.reserveDate||r.applied,created:r.reserveCreated,amount:r.reserve,label:'· Экономия'}))
  .concat((m.reserveReleases||[]).map(r=>({...r,amount:-r.amount,label:'· Высвобождение'})),
  s.tx.filter(x=>x.reserveUsed).map(x=>({...x,amount:-x.reserveUsed,label:'· '+x.title})));
- return `<h2>Оперативный резерв</h2><section class="card"><b class="metric">${rub(q.reserve)}</b>${progress(q.reserve,q.reserveTarget)}
+ return `<h2>Оперативный резерв</h2><section class="card"><b class="metric">${rub(q.reserve)}</b>${progress(q.reserve,q.reserveGuide.target)}
  <p>Это часть свободных денег. Используйте её для покупки или высвободите всю сумму либо часть. Высвобождение не меняет общий остаток.</p>
  ${q.reserve?`<div class="row">${btn('reserveUse','Использовать','primary small')}${btn('reserveRelease','Высвободить')}</div>`:''}
+ ${reserveDetails(q.reserveGuide,true)}
  ${jump('review','Распределение экономии',q.date,'full')}${jump('settings','Настроить цель','','full')}</section>${movements(rows)}`;
 }
 function cushion(q){
@@ -399,6 +409,7 @@ function review(q){
  ${moneyLine('В оперативный резерв',amounts.reserve)}
  ${amounts.cushion?moneyLine('В финансовую подушку',amounts.cushion):''}
  ${moneyLine('На личные цели',goals)}${moneyLine('На будущие расходы',amounts.future)}
+ ${fundingLabel(settled?r.old.funding:r.basis.funding)}
  ${settled?'':btn('reviewAccept','Принять рекомендацию','primary full',day)}
  <div class="row">${btn('reviewEdit','Изменить','small',day)}
  ${accepted?btn('reviewUndo','Отменить распределение','small danger',day):btn('reviewDefer','Отложить','small',day)}</div></section>
@@ -413,7 +424,7 @@ function forecast(q){
  const p=q.forecast;
  return `<h2>Прогноз бюджета</h2><section class="card">
  ${moneyLine('Прогноз на завтра',p.tomorrowBudget)}
- ${p.nextSalary?moneyLine('До зарплаты · '+date(p.nextSalary.date),p.beforeSalary):'<p class="muted">Для прогноза до зарплаты укажите дату поступления в календаре.</p>'}
+ ${p.nextSalary?moneyLine('До поступления · '+date(p.nextSalary.date),p.beforeSalary):'<p class="muted">Для прогноза укажите дату поступления в календаре.</p>'}
  <details><summary>Как рассчитан бюджет</summary>
  ${moneyLine('План на день',q.limit)}${moneyLine('Бюджет на сегодня',q.daily)}${moneyLine('Максимум на одну покупку',q.maximum)}
  ${moneyLine('Привычный расход',p.habitualToday)}${moneyLine('Резерв платежей с учётом плана',q.billReserve)}

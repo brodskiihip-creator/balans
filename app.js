@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='5.0';
+const APP_VERSION='5.1';
 const F=Finance,M=BalansManager,$=s=>document.querySelector(s),app=$('#app'),modal=$('#modal');
 const cats=['Продукты','Транспорт','Жильё','Кафе и развлечения','Бытовые покупки','Здоровье','Подписки','СИГИ','Покупки','Обязательные платежи','Прочее'];
 const id=()=>crypto.randomUUID?.()||`${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -127,7 +127,7 @@ function calendar(q){let d=F.parse(month+'-01'),n=new Date(d.getFullYear(),d.get
  const dates=new Set(s.tx.map(x=>x.date));
  for(const b of q.bills)dates.add(b.due);
  for(const pay of salaryDays)dates.add(pay.date);
- let cells=Array.from({length:pad},()=>'<span></span>').join('');for(let i=1;i<=n;i++){let k=month+'-'+String(i).padStart(2,'0'),mark=dates.has(k);cells+=`<button data-act="day" data-id="${k}" class="${mark?'mark ':''}${k===today()?'current ':''}${k===selected?'selected':''}">${i}${mark?' ·':''}</button>`}return `<div class="heading"><h2>Календарь платежей</h2><div class="row">${btn('salaryAdd','＋ Зарплата','small')}${btn('addBill','＋ Платёж','primary small')}</div></div><div class="card"><div class="heading">${btn('prev','‹')}<b>${d.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</b>${btn('next','›')}</div><div class="calendar" style="margin-top:15px">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<small>${x}</small>`).join('')}${cells}</div></div><h2>${date(selected)}</h2><div class="card">${s.tx.filter(x=>x.date===selected).map(x=>rowTx(x,true)).join('')}${s.bills.filter(b=>b.due===selected).map(b=>billRow(q.bills.find(x=>x.id===b.id)||b)).join('')}${q.bills.filter(b=>b.debt&&b.due===selected).map(billRow).join('')}${salaryDays.filter(x=>x.date===selected).map(x=>moneyLine(`Ожидается · ${x.title}`,x.amount)).join('')}${!s.tx.some(x=>x.date===selected)&&!s.bills.some(b=>b.due===selected)&&!q.bills.some(b=>b.debt&&b.due===selected)&&!salaryDays.some(x=>x.date===selected)?'<div class="empty">Нет событий</div>':''}</div><h2>Другие неоплаченные платежи</h2><div class="card">${q.bills.filter(b=>b.due!==selected).map(billRow).join('')||'<div class="empty">Нет платежей</div>'}</div>${salaryCard(q)}`}
+ let cells=Array.from({length:pad},()=>'<span></span>').join('');for(let i=1;i<=n;i++){let k=month+'-'+String(i).padStart(2,'0'),mark=dates.has(k);cells+=`<button data-act="day" data-id="${k}" class="${mark?'mark ':''}${k===today()?'current ':''}${k===selected?'selected':''}">${i}${mark?' ·':''}</button>`}return `<div class="heading"><h2>Календарь платежей</h2><div class="row">${btn('salaryAdd','＋ Доход','small')}${btn('addBill','＋ Платёж','primary small')}</div></div><div class="card"><div class="heading">${btn('prev','‹')}<b>${d.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</b>${btn('next','›')}</div><div class="calendar" style="margin-top:15px">${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(x=>`<small>${x}</small>`).join('')}${cells}</div></div><h2>${date(selected)}</h2><div class="card">${s.tx.filter(x=>x.date===selected).map(x=>rowTx(x,true)).join('')}${s.bills.filter(b=>b.due===selected).map(b=>billRow(q.bills.find(x=>x.id===b.id)||b)).join('')}${q.bills.filter(b=>b.debt&&b.due===selected).map(billRow).join('')}${salaryDays.filter(x=>x.date===selected).map(x=>moneyLine(`Ожидается · ${x.title}`,x.amount)).join('')}${!s.tx.some(x=>x.date===selected)&&!s.bills.some(b=>b.due===selected)&&!q.bills.some(b=>b.debt&&b.due===selected)&&!salaryDays.some(x=>x.date===selected)?'<div class="empty">Нет событий</div>':''}</div><h2>Другие неоплаченные платежи</h2><div class="card">${q.bills.filter(b=>b.due!==selected).map(billRow).join('')||'<div class="empty">Нет платежей</div>'}</div>${salaryCard(q)}`}
 function cushionWarning(balance,cushion,initial=false){
  if(!cushion||cushion<=balance)return '';
  const name=initial?'На начало учёта финансовая подушка':'Финансовая подушка';
@@ -186,9 +186,13 @@ function txForm(old,kind,reserveExpense=false){
  const type=old?.kind||kind;
  const choose=useReserve||old?.salaryId?'':`<div class="switcher">${[['expense','Расход'],['income','Доход']].map(([value,label])=>
   `<label><input type="radio" name="kind" value="${value}" ${value===type?'checked':''}><span>${label}</span></label>`).join('')}</div>`;
+ const linked=old?.salaryId?M.data(s).salaries.find(x=>x.id===old.salaryId):null;
+ const pending=linked||useReserve?[]:M.salaries(s,today());
  const categories=[...new Set([...cats,...(old?.kind==='expense'?[old.category]:[])])];
  form(old?'Изменить операцию':useReserve?'Расход из оперативного резерва':'Новая операция',choose+
   amt('amount','Сумма, ₽',old?.amount??'')+
+  '<div id="tx-income">'+(pending.length?select('matchPlan','Ожидаемое поступление',[['','Отдельный доход'],...pending.map(p=>[p.id,p.title+' · '+date(p.date)+' · '+rub(p.amount)])],''):'')+
+  incomeFields(old?.kind==='income'?old:null,linked)+'</div>'+
   '<div id="tx-category">'+select('category','Категория',categories.map(x=>[x,x]),old?.category||cats[0])+(old?'':quickCategories())+'</div>'+
   '<details><summary>Дополнительно</summary>'+
   inp('title','Название',old?.title||'','text','maxlength="100" placeholder="Можно оставить пустым"')+
@@ -199,7 +203,11 @@ function txForm(old,kind,reserveExpense=false){
     date:v.date,note:v.note.trim(),created:old?.created??Date.now()};
    if(!x.date||x.date>today())throw Error('Проверьте дату');
    if(useReserve){s=M.spendReserve(s,x);return;}
-   if(old?.salaryId)x.salaryId=old.salaryId;
+   if(kind==='income'){
+    const plan=linked||pending.find(p=>p.id===v.matchPlan);
+    if(!v.title.trim())x.title=plan?.title||v.source.trim()||Income.types[v.incomeType];
+    classifyReceipt(x,v,plan);
+   }
    s.tx=s.tx.filter(y=>y.id!==x.id);
    s.tx.push(x);
   });
@@ -208,7 +216,13 @@ function txForm(old,kind,reserveExpense=false){
  const mark=()=>buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.category===category.value)));
  buttons.forEach(b=>b.onclick=()=>{category.value=b.dataset.category;mark();});
  category.onchange=mark;mark();
- const sync=()=>{$('#tx-category').hidden=($('input[name=kind]:checked')?.value||type)==='income';};
+ const syncIncome=bindIncomeFields();
+ const sync=()=>{
+  const income=($('input[name=kind]:checked')?.value||type)==='income';
+  $('#tx-category').hidden=income;
+  $('#tx-income').hidden=!income;
+  syncIncome();
+ };
  modal.querySelectorAll('[name=kind]').forEach(el=>el.onchange=sync);
  sync();
  modal.querySelector('[name=amount]').focus();

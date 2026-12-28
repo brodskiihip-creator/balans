@@ -106,11 +106,13 @@ test('Резерв, подушка и цели доступны для расп�
  const s=lock(plentiful()), d=q(s), r=review(s);
  assert.equal(d.forecast.gap,0);assert.equal(d.forecast.habitualGap,0);
  assert.equal(r.suggestion.reserve,40000);assert.equal(r.suggestion.cushion,50000);
- assert.deepEqual(r.suggestion.goals,[{id:'goal',amount:129032}]);
+ const extra=r.savings-r.suggestion.reserve-r.suggestion.cushion;
+ assert.deepEqual(r.suggestion.goals,[{id:'goal',amount:extra}]);
+ assert.equal(r.basis.funding.extra,r.savings-r.suggestion.reserve);
  assert.equal(M.reviewTotal(r.suggestion),r.savings);
  const updated=M.setReview(s,today,r.suggestion,today);
  assert.equal(q(updated).balance,d.balance);assert.equal(q(updated).reserve,40000);assert.equal(q(updated).cushion,50000);
- assert.equal(updated.goals[0].saved,129032);assert.deepEqual(updated.tx,s.tx);
+ assert.equal(updated.goals[0].saved,extra);assert.deepEqual(updated.tx,s.tx);
  assert.equal(q(updated).forecast.gap,0);assert.ok(M.valid(updated));
  const undone=M.release(updated,today);
  assert.equal(q(undone).cushion,0);assert.equal(q(undone).reserve,0);assert.equal(undone.goals[0].saved,0);

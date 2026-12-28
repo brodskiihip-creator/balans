@@ -17,7 +17,7 @@ function projectionCard(q){
  ${moneyLine('Минимально необходимая сумма для покрытия',p.minimumLoan)}
  <p>Ориентир возврата ${p.returnDate?`· ${date(p.returnDate)}`:'пока за пределами прогноза'}</p>`:'<p>При безопасном бюджете кассового разрыва не ожидается.</p>'}
  ${p.habitualGap>p.gap?`<p class="warn">При привычных тратах нехватка достигает ${rub(p.habitualGap)}. Первый разрыв в этом сценарии — ${date(p.habitualFirstGap)}.</p>`:''}
- ${p.overdue.length?`<p class="warn">Уточните даты неполученных зарплат · ${p.overdue.map(x=>esc(x.title)).join(', ')}.</p>`:''}
+ ${p.overdue.length?`<p class="warn">Уточните даты неполученных поступлений · ${p.overdue.map(x=>esc(x.title)).join(', ')}.</p>`:''}
  ${p.undatedDebts.length?`<p class="warn">Без даты возврата ${rub(F.sum(p.undatedDebts.map(x=>x.remaining)))} долга. Добавьте сроки, чтобы учесть их в прогнозе.</p>`:''}
  <details><summary>Остаток по дням при безопасном бюджете</summary><div class="forecast-list">
  ${p.rows.map(x=>`<div class="listitem line"><div><b>${date(x.date)}</b><br><small>${x.income?`Поступления ${rub(x.income)} · `:''}Расходы ${rub(x.mandatory+x.spending)}</small></div><b class="${x.balance<0?'negative':''}">${rub(x.balance)}</b></div>`).join('')}</div></details>
@@ -31,12 +31,12 @@ function salaryCard(q){
  function row(p){
   const actual=confirmed.get(p.id);
   return `<div class="listitem"><div class="line"><b>${esc(p.title)}</b><b>${rub(actual?.amount??p.amount)}</b></div>
-  <small>${actual?`Получено ${date(actual.date)}`:`Ожидается ${date(p.date)}${p.date<q.date?' · уточните дату':''}`}</small>
+  <small>${Income.types[actual?Income.type(actual,p):Income.type(p)]} · ${actual?`Получено ${date(actual.date)}`:`Ожидается ${date(p.date)}${p.date<q.date?' · уточните дату':''}`}</small>
   ${actual?'':`<div class="row">${btn('salaryReceive','Записать поступление','primary small',p.id)}${btn('salaryEdit','Изменить','small',p.id)}${btn('salaryDelete','Удалить','small',p.id)}</div>`}</div>`;
  }
- return `<section class="card"><h3>Зарплаты</h3>
- ${pending.map(row).join('')||'<small>Нет запланированных зарплат.</small>'}
- ${received.length?`<details><summary>Полученные зарплаты</summary>${received.map(row).join('')}</details>`:''}</section>`;
+ return `<section class="card"><h3>Поступления</h3>
+ ${pending.map(row).join('')||'<small>Нет запланированных поступлений.</small>'}
+ ${received.length?`<details><summary>Полученные деньги</summary>${received.map(row).join('')}</details>`:''}</section>`;
 }
 function debtCard(q){
  const debts=M.debts(s,q.date);
@@ -59,7 +59,7 @@ function insights(q){
  ${moneyLine('Повседневные траты в среднем за неделю',a.habits.averageWeekly)}${moneyLine('Прогноз на следующую неделю',a.habits.weekly)}${a.habits.preliminary?'<small>Прогноз предварительный. Уточняется по истории завершённых дней.</small>':''}
  <details><summary>Расходы по категориям</summary>${a.habits.categories.map(x=>moneyLine(x.category,x.amount)).join('')||'<small>Данных пока мало.</small>'}</details>
  <p>Регулярные платежи — ${a.recurring}. Нетипичные операции — ${a.unusual}. Выполнено ${a.completedGoals} из ${a.goalCount} целей.</p></section>
- <section class="card"><h3>Резерв и цели</h3>${moneyLine('Оперативный резерв',q.reserve)}${moneyLine('Цель оперативного резерва',q.reserveTarget)}
+ <section class="card"><h3>Резерв и цели</h3>${moneyLine('Оперативный резерв',q.reserve)}${moneyLine('Ориентир резерва',q.reserveGuide.target)}
  ${moneyLine('Финансовая подушка',q.cushion)}${moneyLine('Направлено на цели из экономии',a.funded)}
  ${moneyLine('Расчётная нехватка сейчас',q.forecast.gap)}<p>Изменение оценки займа за день ${signedMoney(q.loanChange)}</p>
  <details><summary>История резерва и кассового разрыва</summary>
@@ -81,30 +81,107 @@ function managerSettings(q){
  const m=M.data(s);
  return inp('dailyLimit','Оценка привычных трат в день, ₽ (необязательно)',m.limit===null?'':val(m.limit),'number','min="0" step="0.01" inputmode="decimal"')+
   `<small>Оперативный резерв сейчас ${rub(q.reserve)}. Финансовая подушка сейчас ${rub(q.cushion)}.</small>`+
-  amt('reserveMin','Цель оперативного резерва, ₽',m.reserveMin)+
+  amt('reserveMin','Ориентир резерва, ₽ (0 — автоматически)',m.reserveMin)+
   inp('cushionTarget','Цель финансовой подушки, ₽ (необязательно)',m.cushionTarget==null?'':val(m.cushionTarget),'number','min="0" step="0.01" inputmode="decimal"');
 }
+const Income=BalansManager.analyst.income;
+function incomeFields(x,plan,expected=false){
+ const kind=x?Income.type(x,plan):plan?Income.type(plan):'irregular';
+ const source=x?.source||plan?.source||'';
+ const known=[...new Set([...s.tx,...M.data(s).salaries].map(y=>y.source).filter(Boolean))];
+ return `<div id="income-fields">
+ ${select('incomeType','Тип поступления',Object.entries(Income.types),kind)}
+ <div id="source-settings">
+ ${inp('source','Постоянный источник',source,'text','maxlength="100" list="sources" placeholder="Например, Работа · аванс"')}
+ <datalist id="sources">${known.map(y=>`<option value="${esc(y)}"></option>`).join('')}</datalist>
+ ${select('frequency','Периодичность',Object.entries(Income.frequencies),x?.frequency||plan?.frequency||'auto')}
+ <small>Для разных выплат укажите разные источники. Если поле пустое, берём название. Периодичность нужна для анализа и не добавляет доходы автоматически.</small></div>
+ <div id="borrowed-settings">${expected?'<small>До получения заём виден только в календаре. При получении появятся деньги и долг.</small>':
+ inp('returnDate','Вернуть до (необязательно)','','date')+'<small>Поступление будет связано с долгом в разделе «Займы».</small>'}</div></div>`;
+}
+function bindIncomeFields(){
+ const fields=modal.querySelector('#income-fields'),el=modal.querySelector('form').elements;
+ function sync(){
+  const enabled=(!el.kind||el.kind.value==='income')&&!el.linked?.value;
+  fields.hidden=!enabled;
+  fields.querySelector('#source-settings').hidden=el.incomeType.value!=='regular';
+  fields.querySelector('#borrowed-settings').hidden=el.incomeType.value!=='borrowed';
+  if(el.returnDate)el.returnDate.disabled=!enabled||el.incomeType.value!=='borrowed';
+ }
+ el.incomeType.onchange=sync;
+ if(el.matchPlan)el.matchPlan.onchange=()=>{
+  const plan=M.data(s).salaries.find(x=>x.id===el.matchPlan.value);
+  if(plan){
+   el.incomeType.value=Income.type(plan);
+   el.source.value=plan.source||plan.title;
+   el.frequency.value=plan.frequency||'auto';
+   if(!el.title.value)el.title.value=plan.title;
+   if(!el.amount.value)el.amount.value=val(plan.amount);
+  }
+  sync();
+ };
+ if(el.linked)el.linked.onchange=()=>{
+  const value=el.linked.value;
+  el.date.disabled=el.amount.disabled=Boolean(value);
+  const x=s.tx.find(y=>y.id===value);
+  if(x){
+   el.date.value=x.date;el.amount.value=val(x.amount);
+  }else{
+   el.date.value=el.date.defaultValue;el.amount.value=el.amount.defaultValue;
+  }
+  sync();
+ };
+ sync();
+ return sync;
+}
+function metadata(v,title){
+ const incomeType=v.incomeType;
+ if(incomeType!=='regular')return {incomeType};
+ return {incomeType,source:v.source.trim()||title,frequency:v.frequency};
+}
+function classifyReceipt(x,v,plan){
+ Object.assign(x,metadata(v,plan?.title||x.title));
+ const borrowed=x.incomeType==='borrowed';
+ if(plan){
+  if(s.tx.some(y=>y.id!==x.id&&y.salaryId===plan.id))throw Error('Это поступление уже учтено.');
+  if((Income.type(plan)==='borrowed')!==borrowed)throw Error('Проверьте тип займа и выбранный план.');
+  x.salaryId=plan.id;
+ }
+ if(borrowed){
+  if(v.returnDate&&v.returnDate<x.date)throw Error('Срок возврата не может быть раньше поступления.');
+  x.loanId=id();
+  updateManager({loans:M.data(s).loans.concat({id:x.loanId,title:x.title,due:v.returnDate||''})});
+ }
+}
 function planSalary(old){
- form(old?'Изменить план зарплаты':'Запланировать зарплату',
+ form(old?'Изменить ожидаемое поступление':'Запланировать поступление',
   inp('title','Название',old?.title??'Зарплата','text','required maxlength="100"')+
   amt('amount','Ожидаемая сумма, ₽',old?.amount??'')+
-  inp('date','Ожидаемая дата',old?.date??(tab==='calendar'?selected:today()),'date','required'),v=>{
+  inp('date','Ожидаемая дата',old?.date??(tab==='calendar'?selected:today()),'date','required')+
+  incomeFields(null,old||{incomeType:'regular'},true),v=>{
    if(!v.title.trim()||!v.date)throw Error('Укажите название и дату.');
-   const plan={id:old?.id??id(),title:v.title.trim(),amount:positive(v.amount),date:v.date};
+   const plan={id:old?.id??id(),title:v.title.trim(),amount:positive(v.amount),date:v.date,...metadata(v,v.title.trim())};
    updateManager({salaries:M.data(s).salaries.filter(x=>x.id!==plan.id).concat(plan)});
   });
+ bindIncomeFields();
 }
 function postSalary(plan){
- const candidates=s.tx.filter(x=>x.kind==='income'&&!x.salaryId&&!x.loanId).slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,30);
- form('Записать полученную зарплату',
-  select('linked','Связь с операцией',[[ '', 'Записать новый доход'],...candidates.map(x=>[x.id,`${x.title} · ${date(x.date)} · ${rub(x.amount)}`])],'')+
-  amt('amount','Фактическая сумма, ₽',plan.amount)+inp('date','Фактическая дата',today(),'date',`required max="${today()}"`),v=>{
-   if(s.tx.some(x=>x.salaryId===plan.id))throw Error('Эта зарплата уже учтена.');
+ const borrowed=Income.type(plan)==='borrowed';
+ const candidates=s.tx.filter(x=>x.kind==='income'&&!x.salaryId&&Boolean(x.loanId)===borrowed).slice().sort((a,b)=>b.date.localeCompare(a.date));
+ form('Записать поступление',
+  select('linked','Связь с операцией',[[ '', 'Записать новый доход'],...candidates.map(x=>[x.id,`${x.title} · ${date(x.date)} · ${rub(x.amount)} · ${Income.types[x.incomeType||plan.incomeType||'regular']}`])],'')+
+  '<small>При выборе операции сохраняются её сумма, дата и указанный тип. Второй доход не создаётся.</small>'+
+  amt('amount','Фактическая сумма, ₽',plan.amount)+inp('date','Фактическая дата',today(),'date',`required max="${today()}"`)+
+  incomeFields(null,plan),v=>{
+   if(s.tx.some(x=>x.salaryId===plan.id))throw Error('Это поступление уже учтено.');
    const linked=candidates.find(x=>x.id===v.linked);
    if(linked){linked.salaryId=plan.id;return;}
    if(!v.date||v.date>today())throw Error('Укажите дату фактического поступления.');
-   s.tx.push({id:id(),date:v.date,amount:positive(v.amount),kind:'income',title:plan.title,category:'Доход',note:'Полученная зарплата',created:Date.now(),salaryId:plan.id});
+   const x={id:id(),date:v.date,amount:positive(v.amount),kind:'income',title:plan.title,category:'Доход',note:'Поступление по календарю',created:Date.now()};
+   classifyReceipt(x,v,plan);
+   s.tx.push(x);
   });
+ bindIncomeFields();
 }
 function addLoan(){
  form('Записать полученный заём',inp('title','Название','Заём','text','required maxlength="100"')+amt('amount','Получено, ₽')+
@@ -112,7 +189,7 @@ function addLoan(){
    if(!v.title.trim()||!v.date||v.date>today()||(v.due&&v.due<v.date))throw Error('Проверьте даты и название.');
    const amount=positive(v.amount),loan={id:id(),title:v.title.trim(),due:v.due};
    updateManager({loans:M.data(s).loans.concat(loan)});
-   s.tx.push({id:id(),date:v.date,amount,kind:'income',title:loan.title,category:'Доход',note:'Полученный заём',created:Date.now(),loanId:loan.id});
+   s.tx.push({id:id(),date:v.date,amount,kind:'income',title:loan.title,category:'Доход',incomeType:'borrowed',note:'Полученный заём',created:Date.now(),loanId:loan.id});
   });
 }
 function repayLoan(loan){
@@ -160,7 +237,7 @@ function manageAction(action,key){
    case 'salaryEdit': if(salary)planSalary(salary); break;
    case 'salaryReceive': if(salary)postSalary(salary); break;
    case 'salaryDelete':
-    if(salary&&!s.tx.some(x=>x.salaryId===key)&&confirm('Удалить запланированную зарплату?')){updateManager({salaries:m.salaries.filter(x=>x.id!==key)});changed();}
+    if(salary&&!s.tx.some(x=>x.salaryId===key)&&confirm('Удалить ожидаемое поступление?')){updateManager({salaries:m.salaries.filter(x=>x.id!==key)});changed();}
     break;
    case 'loanAdd': addLoan(); break;
    case 'loanRepay': if(loan?.remaining)repayLoan(loan); break;
